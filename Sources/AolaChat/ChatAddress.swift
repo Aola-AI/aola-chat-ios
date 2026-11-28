@@ -4,6 +4,8 @@ import os
 enum ChatAddress {
     static let host = "chat.aola.ai"
     static let defaultRef = "ios"
+    /// A chat's slug, without anchors: 3 to 40 of `a-z`, `0-9` and `-`, not starting or ending with `-`.
+    static let slugPattern = "[a-z0-9][a-z0-9-]{1,38}[a-z0-9]"
 
     private static let log = Logger(subsystem: "ai.aola.chat", category: "AolaChat")
 
@@ -14,7 +16,7 @@ enum ChatAddress {
     /// Builds `https://chat.aola.ai/c/<slug>?app=1&ref=<ref>&lang=<xx>`.
     /// Returns nil (and logs once, without the slug) when the slug is invalid.
     static func url(slug: String, ref: String?, preferredLanguages: [String]) -> URL? {
-        guard matches(slug, "^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$") else {
+        guard matches(slug, "^" + slugPattern + "$") else {
             log.error("AolaChat: invalid slug")
             return nil
         }

@@ -100,6 +100,22 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai.evil.com/", type: .other, target: main)), .cancel)
     }
 
+    /// Only chat pages load, in any frame: another business's chat may (an old slug
+    /// redirects to the new one), other paths on the chat host may not.
+    func testOnlyChatPathsLoad() {
+        let (vc, opened) = make()
+        let main = FakeFrame(isMain: true), sub = FakeFrame(isMain: false)
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai/c/other-shop?app=1", type: .other, target: main)), .allow)
+        for u in ["https://chat.aola.ai/", "https://chat.aola.ai/w/v1/x", "https://chat.aola.ai/c/", "https://chat.aola.ai/c/a/b", "https://chat.aola.ai/c/Bad"] {
+            XCTAssertEqual(decide(vc, FakeAction(url: u, type: .other, target: main)), .cancel, u)
+            XCTAssertEqual(decide(vc, FakeAction(url: u, type: .other, target: sub)), .cancel, u)
+        }
+        XCTAssertTrue(opened().isEmpty)
+        // A link to another path on the chat host opens outside, like any link.
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai/w/v1/x", type: .linkActivated, target: main)), .cancel)
+        XCTAssertEqual(opened(), [URL(string: "https://chat.aola.ai/w/v1/x")!])
+    }
+
     func testInvalidSlugLoadsNothing() {
         let vc = AolaChatViewController(slug: "Bad!")
         vc.loadViewIfNeeded()

@@ -24,7 +24,7 @@ final class BridgeEndToEndTests: XCTestCase {
         host.addChild(vc)
         host.view.addSubview(vc.view)
         vc.didMove(toParent: host)
-        vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: "https://chat.aola.ai/c/x")!)
+        vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: "https://chat.aola.ai/c/test-shop")!)
         let deadline = Date().addingTimeInterval(10)
         while vc.webView.isLoading || vc.webView.url == nil {
             if Date() > deadline { XCTFail("offline page did not load"); break }

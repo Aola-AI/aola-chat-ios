@@ -4,7 +4,7 @@ Show your business's Aola chat inside your iOS app, in one line of SwiftUI or UI
 
 - iOS 14 or later, Swift 5.9 or later.
 - No tracking, no analytics, nothing collected by the package.
-- Only `https://chat.aola.ai` loads inside the chat. Every other link opens outside the app's chat.
+- Only chat pages (`https://chat.aola.ai/c/<slug>`) load inside the chat. Every other link opens outside the app's chat.
 
 ## Install
 
@@ -101,14 +101,14 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 ## What the package does and does not do
 
 - It shows one chat page in a web view and passes card taps to your app.
-- Only `https://chat.aola.ai` loads in the web view. Links in the chat open outside it, and only `https`, `mailto` and `tel` links are allowed; everything else is dropped.
+- Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view, in any frame. Links in the chat open outside it, and only `https`, `mailto` and `tel` links are allowed; everything else is dropped.
 - It never opens a second web view.
 - It has no tracking and collects nothing. It ships a privacy manifest (`PrivacyInfo.xcprivacy`).
 - Network access is only to `chat.aola.ai`, and only while the chat is open.
 
 ## Security
 
-- Only `https://chat.aola.ai` loads in the web view. Other links open outside (https, mailto and tel only).
+- Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view. Other links open outside (https, mailto and tel only).
 - Card links are untrusted: check `card.url.host` before you open your own screen.
 - The package collects nothing and ships a privacy manifest.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).

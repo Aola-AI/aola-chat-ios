@@ -3,18 +3,42 @@ import XCTest
 
 final class LinkPolicyTests: XCTestCase {
     func testChatPageAccepted() {
-        for u in ["https://chat.aola.ai/c/x", "HTTPS://Chat.Aola.AI/c/x", "https://chat.aola.ai:443/c/x"] {
+        for u in ["https://chat.aola.ai/c/my-shop", "HTTPS://Chat.Aola.AI/c/my-shop", "https://chat.aola.ai:443/c/my-shop"] {
             XCTAssertTrue(LinkPolicy.isChatPage(URL(string: u)), u)
         }
     }
 
     func testLookAlikesRefused() {
-        for u in ["http://chat.aola.ai/c/x", "https://chat.aola.ai.evil.com/", "https://evil.com/?https://chat.aola.ai",
+        for u in ["http://chat.aola.ai/c/my-shop", "https://chat.aola.ai.evil.com/", "https://evil.com/?https://chat.aola.ai",
                   "https://chat.aola.ai@evil.com/", "https://user:pw@chat.aola.ai/", "https://chat.aola.ai:8443/", "https://xchat.aola.ai/",
                   "https://chat.aola.ai./", "javascript:alert(1)", "file:///etc/hosts", "data:text/html,hi", "about:blank"] {
             XCTAssertFalse(LinkPolicy.isChatPage(URL(string: u)), u)
         }
         XCTAssertFalse(LinkPolicy.isChatPage(nil))
+    }
+
+    func testOnlyChatPagePathsAccepted() {
+        for u in ["https://chat.aola.ai/c/my-shop", "https://chat.aola.ai/c/my-shop?app=1&ref=ios&lang=ka",
+                  "https://chat.aola.ai/c/other-shop", "https://chat.aola.ai/c/abc", "https://chat.aola.ai/c/my-shop#top",
+                  "https://chat.aola.ai/c/" + String(repeating: "a", count: 40)] {
+            XCTAssertTrue(LinkPolicy.isChatPage(URL(string: u)), u)
+        }
+        for u in ["https://chat.aola.ai", "https://chat.aola.ai/", "https://chat.aola.ai/?c=my-shop", "https://chat.aola.ai/w/v1/x",
+                  "https://chat.aola.ai/c", "https://chat.aola.ai/c/", "https://chat.aola.ai/c/a/b", "https://chat.aola.ai/c/my-shop/",
+                  "https://chat.aola.ai/c/my-shop/x", "https://chat.aola.ai/c/Bad", "https://chat.aola.ai/c/x", "https://chat.aola.ai/c/-shop",
+                  "https://chat.aola.ai/c/my_shop", "https://chat.aola.ai/c/my%2Dshop", "https://chat.aola.ai/c/a%2Fb",
+                  "https://chat.aola.ai/C/my-shop", "https://chat.aola.ai//c/my-shop", "https://chat.aola.ai/x/c/my-shop",
+                  "https://chat.aola.ai/c/../w/x", "https://chat.aola.ai/c/" + String(repeating: "a", count: 41)] {
+            XCTAssertFalse(LinkPolicy.isChatPage(URL(string: u)), u)
+        }
+    }
+
+    func testLookAlikesRefusedOnAChatPath() {
+        for u in ["http://chat.aola.ai/c/my-shop", "https://chat.aola.ai.evil.com/c/my-shop", "https://evil.com/c/my-shop",
+                  "https://chat.aola.ai@evil.com/c/my-shop", "https://user:pw@chat.aola.ai/c/my-shop", "https://chat.aola.ai:8443/c/my-shop",
+                  "https://xchat.aola.ai/c/my-shop", "https://chat.aola.ai./c/my-shop"] {
+            XCTAssertFalse(LinkPolicy.isChatPage(URL(string: u)), u)
+        }
     }
 
     func testOutsideOnlySafeSchemes() {

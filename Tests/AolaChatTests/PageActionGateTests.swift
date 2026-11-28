@@ -45,6 +45,18 @@ final class PageActionGateTests: XCTestCase {
         XCTAssertAtMostOncePerSecond(page.opened.map(\.at))
     }
 
+    /// The bridge answers only while the page is at a chat address.
+    func testBridgeSilentOncePageLeavesTheChatPath() async throws {
+        let page = OfflinePage(cardResult: true)
+        defer { page.close() }
+        try await page.load("<p>hi</p>")
+        await page.js("history.pushState({}, '', '/w/v1/x'); 1")
+        XCTAssertEqual(page.vc.webView.url?.path, "/w/v1/x")
+        await page.js("for (let i = 0; i < 3; i++) webkit.messageHandlers.aola.postMessage(\(card)); 1")
+        await page.drain()
+        XCTAssertEqual(page.cards.count, 0)
+    }
+
     /// Off screen, like a tab that is not selected or a chat under a pushed screen.
     func testNothingHappensWhileOffScreen() async throws {
         let page = OfflinePage(cardResult: false)
