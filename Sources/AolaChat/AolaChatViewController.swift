@@ -33,11 +33,16 @@ public final class AolaChatViewController: UIViewController {
     internal let actionGate = ActionGate()
 
     private static let handlerName = "aola"
-    private let chatURL: URL?
+    /// The chat shown now, as given by the app.
+    internal private(set) var slug: String
+    internal private(set) var ref: String?
+    private var chatURL: URL?
     private let retryButton = UIButton(type: .system)
     private let scriptHandler: WeakScriptHandler
     private let bridge = BridgeReceiver()
     private var handlerInstalled = false
+    /// A load started by `load()` has not committed a page yet.
+    private var isLoadPending = false
 
     /// Creates a chat for the business with the given slug.
     ///
@@ -46,6 +51,8 @@ public final class AolaChatViewController: UIViewController {
     ///   - ref: An optional label saying where in your app the chat was opened
     ///     (letters, digits, `_` and `-`, up to 40 characters). Defaults to `"ios"`.
     public init(slug: String, ref: String? = nil) {
+        self.slug = slug
+        self.ref = ref
         chatURL = ChatAddress.url(slug: slug, ref: ref, preferredLanguages: Locale.preferredLanguages)
 
         let config = WKWebViewConfiguration()
@@ -116,8 +123,25 @@ public final class AolaChatViewController: UIViewController {
     private func load() {
         // An invalid slug loads nothing.
         guard let url = chatURL else { return }
+        isLoadPending = true
         let request = URLRequest(url: url)
         if let performLoad = performLoad { performLoad(request) } else { webView.load(request) }
+    }
+
+    /// Shows another chat in this controller. The old page stays hidden from now
+    /// on: until the new one commits, or for good if the new slug is invalid, so
+    /// the visitor never types into the previous business's chat.
+    internal func reload(slug: String, ref: String?) {
+        self.slug = slug
+        self.ref = ref
+        chatURL = ChatAddress.url(slug: slug, ref: ref, preferredLanguages: Locale.preferredLanguages)
+        // Not on screen yet: viewDidLoad loads the new address.
+        guard isViewLoaded else { return }
+        setRetry(visible: false)
+        webView.stopLoading()
+        webView.isHidden = true
+        isLoadPending = false
+        load()
     }
 
     @objc internal func retryTapped() {
@@ -166,6 +190,13 @@ public final class AolaChatViewController: UIViewController {
         loadFailed(error)
     }
 
+    internal func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // The page we asked for now fills the web view (the policy lets only chat pages in).
+        guard isLoadPending else { return }
+        isLoadPending = false
+        webView.isHidden = false
+    }
+
     internal func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         setRetry(visible: false)
     }
@@ -183,8 +214,8 @@ public final class AolaChatViewController: UIViewController {
         if let outside = LinkPolicy.outsideURL(card.url) { open(outside) }
     }
 
-    /// The chat is in a window, so the visitor can see it.
-    private var isChatOnScreen: Bool { viewIfLoaded?.window != nil }
+    /// The chat is in a window and its page is not hidden, so the visitor can see it.
+    private var isChatOnScreen: Bool { viewIfLoaded?.window != nil && !webView.isHidden }
 
     @available(iOSApplicationExtension, unavailable)
     private func open(_ url: URL) { openOutside(url) }
@@ -207,6 +238,10 @@ private final class BridgeReceiver: NSObject, WKNavigationDelegate, WKScriptMess
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         owner?.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        owner?.webView(webView, didCommit: navigation)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

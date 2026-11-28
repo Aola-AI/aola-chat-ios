@@ -188,6 +188,62 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    func testReloadLoadsNewAddressAndHidesOldPageUntilItCommits() throws {
+        let (vc, _) = make()
+        var requests: [URL] = []
+        vc.performLoad = { requests.append($0.url!) }
+        var calls = 0
+        vc.onCardTap = { _ in calls += 1; return true }
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        XCTAssertTrue(vc.isShowingRetry)
+
+        vc.reload(slug: "b-shop", ref: "help")
+        XCTAssertFalse(vc.isShowingRetry)
+        XCTAssertEqual(requests.count, 1)
+        let url = try XCTUnwrap(requests.last)
+        XCTAssertEqual(url.path, "/c/b-shop")
+        XCTAssertTrue(url.query?.contains("ref=help") == true, url.absoluteString)
+        // Until the new page commits, the old one is hidden and can't act.
+        XCTAssertTrue(vc.webView.isHidden)
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 0)
+        vc.webView(vc.webView, didCommit: nil)
+        XCTAssertFalse(vc.webView.isHidden)
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testReloadBeforeTheViewLoadsLoadsOnce() {
+        let vc = AolaChatViewController(slug: "a-shop")
+        var requests: [URL] = []
+        vc.performLoad = { requests.append($0.url!) } // no network
+        vc.reload(slug: "b-shop", ref: nil)
+        XCTAssertTrue(requests.isEmpty)
+        vc.loadViewIfNeeded()
+        XCTAssertEqual(requests.map(\.path), ["/c/b-shop"])
+        XCTAssertFalse(vc.webView.isHidden)
+    }
+
+    func testReloadToInvalidSlugStopsAndShowsNothing() {
+        let (vc, opened) = make()
+        var loads = 0
+        vc.performLoad = { _ in loads += 1 }
+        var calls = 0
+        vc.onCardTap = { _ in calls += 1; return false }
+        vc.reload(slug: "Bad!", ref: nil)
+        XCTAssertEqual(loads, 0)
+        XCTAssertTrue(vc.webView.isHidden)
+        XCTAssertFalse(vc.isShowingRetry)
+        // The old page may still run: it stays hidden, even if it loads a chat page itself,
+        // and can make the app do nothing.
+        vc.webView(vc.webView, didCommit: nil)
+        XCTAssertTrue(vc.webView.isHidden)
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true))), .cancel)
+        XCTAssertEqual(calls, 0)
+        XCTAssertTrue(opened().isEmpty)
+    }
+
     private final class Weak { weak var vc: AolaChatViewController? }
 
     private func embedChat(in host: UIViewController, into box: Weak) {
