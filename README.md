@@ -3,7 +3,7 @@
 Show your business's Aola chat inside your iOS app, in one line of SwiftUI or UIKit.
 
 - iOS 14 or later, Swift 5.9 or later.
-- No tracking, no analytics, nothing collected by the package.
+- The package adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as on your website.
 - Only chat pages (`https://chat.aola.ai/c/<slug>`) load inside the chat. Every other link opens outside the app's chat.
 
 ## Install
@@ -103,8 +103,12 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 - It shows one chat page in a web view and passes card taps to your app.
 - Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view, in any frame. Links in the chat open outside it, and only `https`, `mailto` and `tel` links are allowed; everything else is dropped.
 - It never opens a second web view.
-- It has no tracking and collects nothing. It ships a privacy manifest (`PrivacyInfo.xcprivacy`).
+- It adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as on your website. It ships a privacy manifest (`PrivacyInfo.xcprivacy`); see [App Privacy details](#app-privacy-details).
 - Network access is only to `chat.aola.ai`, and only while the chat is open.
+
+## App Privacy details
+
+The package adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as it does on your website. In your app's App Store privacy details, list it as user content ("Other User Content") used for app functionality. The package's privacy manifest (`PrivacyInfo.xcprivacy`) declares the same.
 
 ## Security
 
@@ -112,7 +116,7 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 - Card links are untrusted: check `card.url.host` before you open your own screen.
 - The page can't use the camera or the microphone: the package turns those requests down. WebKit has no switch for location, so there is nothing to turn down there; the chat page never asks for location.
 - Link previews (long press on a link) are off, so no page outside the chat is loaded in a preview.
-- The package collects nothing and ships a privacy manifest.
+- The package adds no tracking or analytics and ships a privacy manifest.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 - `https://github.com/Aola-AI/aola-chat-ios` is the only official source of this package.
 
