@@ -110,6 +110,8 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 
 - Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view. Other links open outside (https, mailto and tel only).
 - Card links are untrusted: check `card.url.host` before you open your own screen.
+- The page can't use the camera or the microphone: the package turns those requests down. WebKit has no switch for location, so there is nothing to turn down there; the chat page never asks for location.
+- Link previews (long press on a link) are off, so no page outside the chat is loaded in a preview.
 - The package collects nothing and ships a privacy manifest.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 - `https://github.com/Aola-AI/aola-chat-ios` is the only official source of this package.

@@ -40,6 +40,7 @@ public final class AolaChatViewController: UIViewController {
     private let retryButton = UIButton(type: .system)
     private let scriptHandler: WeakScriptHandler
     private let bridge = BridgeReceiver()
+    private let pageUI = PageUIDelegate()
     private var handlerInstalled = false
     /// A load started by `load()` has not committed a page yet.
     private var isLoadPending = false
@@ -65,8 +66,11 @@ public final class AolaChatViewController: UIViewController {
         super.init(nibName: nil, bundle: nil)
 
         bridge.owner = self
-        // No uiDelegate: the page can never create another web view.
         webView.navigationDelegate = bridge
+        // Creates no web view, and turns down camera and microphone requests.
+        webView.uiDelegate = pageUI
+        // A long press on a link would load the link's page in a preview, outside the policy.
+        webView.allowsLinkPreview = false
     }
 
     @available(*, unavailable)
@@ -173,6 +177,11 @@ public final class AolaChatViewController: UIViewController {
             return
         }
         decisionHandler(.cancel)
+        // Our own load was sent away from the chat (a redirect to another host or
+        // path): WebKit reports only an ignored interruption, and the web view stays blank.
+        if isLoadPending, navigationAction.targetFrame?.isMainFrame == true {
+            setRetry(visible: true)
+        }
         // Only a link (or a new-window link) leaves the app. Script can fake the
         // click, so the gate decides as well.
         if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil,
@@ -199,6 +208,11 @@ public final class AolaChatViewController: UIViewController {
 
     internal func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         setRetry(visible: false)
+    }
+
+    internal func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // The page is gone and the web view is blank.
+        setRetry(visible: true)
     }
 
     // MARK: Bridge
@@ -248,10 +262,30 @@ private final class BridgeReceiver: NSObject, WKNavigationDelegate, WKScriptMess
         owner?.webView(webView, didFinish: navigation)
     }
 
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        owner?.webViewWebContentProcessDidTerminate(webView)
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         let frame = message.frameInfo
         let origin = frame.securityOrigin
         owner?.handle(body: message.body, isMainFrame: frame.isMainFrame,
                       originProtocol: origin.protocol, originHost: origin.host)
+    }
+}
+
+/// Answers what the page asks of the app: no new web view, ever, and no camera
+/// or microphone. (WebKit has no public hook for location; the chat never asks.)
+private final class PageUIDelegate: NSObject, WKUIDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        nil
+    }
+
+    @available(iOS 15.0, *)
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
+        decisionHandler(.deny)
     }
 }

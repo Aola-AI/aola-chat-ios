@@ -71,6 +71,51 @@ final class ChatViewControllerTests: XCTestCase {
                                              windowFeatures: WKWindowFeatures()))
     }
 
+    func testNoPopUpsAndNoLinkPreviews() {
+        let (vc, _) = make()
+        let wv = vc.webView
+        XCTAssertNotNil(wv.uiDelegate)
+        XCTAssertNil(wv.uiDelegate?.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
+                                             for: FakeAction(url: "https://chat.aola.ai/c/test-shop", type: .linkActivated, target: nil),
+                                             windowFeatures: WKWindowFeatures()))
+        XCTAssertFalse(wv.allowsLinkPreview)
+    }
+
+    func testRetryShownWhenThePageProcessEnds() {
+        let (vc, _) = make()
+        var loads = 0
+        vc.performLoad = { _ in loads += 1 }
+        vc.webView(vc.webView, didCommit: nil)
+        vc.webView(vc.webView, didFinish: nil)
+        XCTAssertFalse(vc.isShowingRetry)
+        vc.webView.navigationDelegate?.webViewWebContentProcessDidTerminate?(vc.webView)
+        XCTAssertTrue(vc.isShowingRetry)
+        vc.retryTapped()
+        XCTAssertEqual(loads, 1)
+        XCTAssertFalse(vc.isShowingRetry)
+    }
+
+    /// The chat page's own load is redirected to another host: the policy cancels
+    /// it and WebKit reports only a frame-load interruption, which is ignored.
+    func testRetryShownWhenTheLoadIsRedirectedAway() {
+        let (vc, _) = make() // its load has started
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/landing", type: .other, target: FakeFrame(isMain: true))), .cancel)
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: "WebKitErrorDomain", code: 102))
+        XCTAssertTrue(vc.isShowingRetry)
+    }
+
+    func testNoRetryForCancelledNavigationsWhileThePageShows() {
+        let (vc, _) = make()
+        // Before the page commits, a sub-frame cancel leaves the page alone.
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/ad", type: .other, target: FakeFrame(isMain: false))), .cancel)
+        XCTAssertFalse(vc.isShowingRetry)
+        vc.webView(vc.webView, didCommit: nil)
+        // The page shows: a link or a script navigation it starts is cancelled, the page stays.
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/x", type: .linkActivated, target: FakeFrame(isMain: true))), .cancel)
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/y", type: .other, target: FakeFrame(isMain: true))), .cancel)
+        XCTAssertFalse(vc.isShowingRetry)
+    }
+
     func testNavigationPolicy() {
         let (vc, opened) = make()
         let main = FakeFrame(isMain: true)
