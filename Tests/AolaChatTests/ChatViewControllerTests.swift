@@ -36,7 +36,7 @@ private final class Clock { var now: TimeInterval = 1000 }
 final class ChatViewControllerTests: XCTestCase {
     private let clock = Clock()
 
-    /// A chat on screen in an active app, with a test clock and no network.
+    /// A chat on screen in an active scene, with a test clock and no network.
     private func make(inWindow: Bool = true) -> (AolaChatViewController, () -> [URL]) {
         let vc = AolaChatViewController(slug: "test-shop")
         var opened: [URL] = []
@@ -45,7 +45,7 @@ final class ChatViewControllerTests: XCTestCase {
         vc.performLoad = { _ in }
         let clock = clock
         vc.actionGate.now = { clock.now }
-        vc.actionGate.isAppActive = { true }
+        vc.actionGate.isSceneActive = { $0 != nil }
         if inWindow {
             let window = UIWindow(frame: UIScreen.main.bounds)
             window.rootViewController = vc
@@ -207,11 +207,29 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertTrue(opened().isEmpty)
     }
 
-    func testNothingHappensWhileAppInactive() {
+    /// The chat's scene is in the background, or inactive (Control Center, a call,
+    /// another app's window over it), even if another scene of the app is active.
+    func testNothingHappensWhileTheSceneIsInactive() {
         let (vc, opened) = make()
-        vc.actionGate.isAppActive = { false }
+        vc.actionGate.isSceneActive = { _ in false }
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return false }
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true))), .cancel)
+        XCTAssertEqual(calls, 0)
+        XCTAssertTrue(opened().isEmpty)
+    }
+
+    /// Something presented over the chat itself (an alert, a sheet): the chat stays in
+    /// the window. (UIKit never finishes the transition in this test runner, so the
+    /// presentation can't be dismissed here.)
+    func testNothingHappensWhileSomethingIsPresentedOver() {
+        let (vc, opened) = make()
+        var calls = 0
+        vc.onCardTap = { _ in calls += 1; return false }
+        vc.present(UIViewController(), animated: false)
+        XCTAssertNotNil(vc.presentedViewController)
+        XCTAssertNotNil(vc.viewIfLoaded?.window)
         vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
         XCTAssertEqual(decide(vc, FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true))), .cancel)
         XCTAssertEqual(calls, 0)

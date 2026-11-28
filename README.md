@@ -88,7 +88,7 @@ chat.onCardTap = { card in
 }
 ```
 
-The handler runs on the main thread. It runs only while the chat is on screen and your app is active, and at most once a second: the page can send card messages without a tap, so extra ones are dropped. The same limit applies to links that open outside the chat. Treat `card.url` as untrusted: check `card.url.host` before you open one of your own screens with it.
+The handler runs on the main thread. It runs only while the chat is on screen (in an active window, with no sheet or other screen presented over it), and at most once a second: the page can send card messages without a tap, so extra ones are dropped. The same limit applies to links that open outside the chat. Treat `card.url` as untrusted: check `card.url.host` before you open one of your own screens with it.
 
 ## Options
 

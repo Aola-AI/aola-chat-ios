@@ -56,6 +56,40 @@ final class PageActionGateTests: XCTestCase {
         XCTAssertEqual(page.cards.count, 0)
     }
 
+    /// A sheet over the chat (SwiftUI `.sheet`, UIKit's default `present`) leaves the
+    /// chat in the window, for example the app's own item screen opened from a card.
+    /// (In this test runner UIKit never finishes a transition, so the sheet can't be
+    /// dismissed here; the chat's state is the one a shown sheet leaves.)
+    private func assertNothingHappensUnderASheet(_ style: UIModalPresentationStyle) async throws {
+        let page = OfflinePage(cardResult: false)
+        defer { page.close() }
+        try await page.load("<a id=l href=\"tel:+10000000000\">x</a>")
+        let sheet = UIViewController()
+        sheet.modalPresentationStyle = style
+        page.host.present(sheet, animated: false)
+        try await page.waitUntil(3) { page.vc.presentedViewController != nil }
+        XCTAssertNotNil(page.vc.presentedViewController, "a parent's presentation is reported to the chat")
+        XCTAssertNotNil(page.vc.viewIfLoaded?.window, "the chat stays in the window")
+        await page.js("""
+            window.i = 0;
+            window.t = setInterval(() => { const i = window.i++;
+              document.getElementById('l').click(); webkit.messageHandlers.aola.postMessage(\(card)) }, 150); 1
+            """)
+        try await page.waitUntil(1.6) { false }
+        await page.js("clearInterval(t); 1")
+        await page.drain()
+        XCTAssertEqual(page.cards.count, 0, "card handler called under a sheet")
+        XCTAssertEqual(page.opened.count, 0, "opened outside under a sheet")
+    }
+
+    func testNothingHappensUnderAPageSheet() async throws {
+        try await assertNothingHappensUnderASheet(.pageSheet)
+    }
+
+    func testNothingHappensUnderAFormSheet() async throws {
+        try await assertNothingHappensUnderASheet(.formSheet)
+    }
+
     /// Off screen, like a tab that is not selected or a chat under a pushed screen.
     func testNothingHappensWhileOffScreen() async throws {
         let page = OfflinePage(cardResult: false)

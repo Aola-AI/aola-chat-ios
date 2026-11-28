@@ -5,10 +5,9 @@ import XCTest
 final class ActionGateTests: XCTestCase {
     private final class Clock { var now: TimeInterval = 100 }
 
-    private func make(_ clock: Clock, active: @escaping () -> Bool = { true }) -> ActionGate {
+    private func make(_ clock: Clock) -> ActionGate {
         let gate = ActionGate()
         gate.now = { clock.now }
-        gate.isAppActive = active
         return gate
     }
 
@@ -27,28 +26,31 @@ final class ActionGateTests: XCTestCase {
         XCTAssertTrue(gate.allowsAction(chatOnScreen: true))
     }
 
-    func testOffScreenOrInactiveDroppedWithoutUsingTheLimit() {
-        let clock = Clock()
-        var active = true
-        let gate = make(clock, active: { active })
+    func testOffScreenDroppedWithoutUsingTheLimit() {
+        let gate = make(Clock())
         XCTAssertFalse(gate.allowsAction(chatOnScreen: false))
-        active = false
-        XCTAssertFalse(gate.allowsAction(chatOnScreen: true))
-        active = true
+        XCTAssertFalse(gate.allowsAction(chatOnScreen: false))
         XCTAssertTrue(gate.allowsAction(chatOnScreen: true))
     }
 
     func testDefaultClockCountsSeconds() async throws {
         let gate = ActionGate()
-        gate.isAppActive = { true }
         XCTAssertTrue(gate.allowsAction(chatOnScreen: true))
         XCTAssertFalse(gate.allowsAction(chatOnScreen: true))
         try await Task.sleep(nanoseconds: 1_050_000_000)
         XCTAssertTrue(gate.allowsAction(chatOnScreen: true))
     }
 
-    func testDefaultReadsTheAppState() {
+    /// The default reads the window's own scene; no scene is not active.
+    func testDefaultReadsTheSceneState() throws {
         let gate = ActionGate()
-        XCTAssertEqual(gate.isAppActive(), UIApplication.shared.applicationState == .active)
+        XCTAssertFalse(gate.isSceneActive(nil))
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let scene = try XCTUnwrap(window.windowScene)
+        XCTAssertEqual(gate.isSceneActive(scene), scene.activationState == .foregroundActive)
+        XCTAssertEqual(scene.activationState, .foregroundActive, "test runner's scene")
     }
 }

@@ -228,8 +228,15 @@ public final class AolaChatViewController: UIViewController {
         if let outside = LinkPolicy.outsideURL(card.url) { open(outside) }
     }
 
-    /// The chat is in a window and its page is not hidden, so the visitor can see it.
-    private var isChatOnScreen: Bool { viewIfLoaded?.window != nil && !webView.isHidden }
+    /// The visitor can see the chat: it is in a window whose scene is in the
+    /// foreground and active, its page is not hidden, and nothing is presented over
+    /// it. A sheet leaves the chat in the window; `presentedViewController` also
+    /// reports a presentation by an ancestor.
+    private var isChatOnScreen: Bool {
+        guard let window = viewIfLoaded?.window, !webView.isHidden,
+              presentedViewController == nil else { return false }
+        return actionGate.isSceneActive(window.windowScene)
+    }
 
     @available(iOSApplicationExtension, unavailable)
     private func open(_ url: URL) { openOutside(url) }
