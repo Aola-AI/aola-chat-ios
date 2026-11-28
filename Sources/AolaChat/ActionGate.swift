@@ -8,7 +8,8 @@ import UIKit
 final class ActionGate {
     static let interval: TimeInterval = 1.0
 
-    /// Monotonic seconds. Replaced in tests.
+    /// Monotonic seconds, only to time the gap between two actions on the device.
+    /// The privacy manifest declares it (system boot time, reason 35F9.1). Replaced in tests.
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     /// Whether a window's scene is in the foreground and active. Per scene, so

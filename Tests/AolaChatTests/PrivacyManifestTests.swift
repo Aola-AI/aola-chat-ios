@@ -1,8 +1,9 @@
 import XCTest
 @testable import AolaChat
 
-/// The privacy manifest the package ships: no tracking, no required-reason APIs,
-/// and what the visitor may type (name, email, phone, other content) declared as linked, for app functionality.
+/// The privacy manifest the package ships: no tracking, one required-reason API
+/// (system boot time, for the action gate's monotonic clock), and what the visitor
+/// may type (name, email, phone, other content) declared as linked, for app functionality.
 final class PrivacyManifestTests: XCTestCase {
     func testManifestDeclaresWhatTheVisitorMayType() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
@@ -10,7 +11,13 @@ final class PrivacyManifestTests: XCTestCase {
         let manifest = try XCTUnwrap(plist as? [String: Any])
         XCTAssertEqual(manifest["NSPrivacyTracking"] as? Bool, false)
         XCTAssertEqual((manifest["NSPrivacyTrackingDomains"] as? [Any])?.count, 0)
-        XCTAssertEqual((manifest["NSPrivacyAccessedAPITypes"] as? [Any])?.count, 0)
+        // `ProcessInfo.systemUptime` times the gap between two page actions on the
+        // device (reason 35F9.1); nothing else from the list is used.
+        let apis = try XCTUnwrap(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        XCTAssertEqual(apis.count, 1)
+        XCTAssertEqual(Set(apis.first?.keys.map { $0 } ?? []), ["NSPrivacyAccessedAPIType", "NSPrivacyAccessedAPITypeReasons"])
+        XCTAssertEqual(apis.first?["NSPrivacyAccessedAPIType"] as? String, "NSPrivacyAccessedAPICategorySystemBootTime")
+        XCTAssertEqual(apis.first?["NSPrivacyAccessedAPITypeReasons"] as? [String], ["35F9.1"])
         let types = try XCTUnwrap(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
         XCTAssertEqual(types.map { $0["NSPrivacyCollectedDataType"] as? String },
                        ["NSPrivacyCollectedDataTypeName", "NSPrivacyCollectedDataTypeEmailAddress",
