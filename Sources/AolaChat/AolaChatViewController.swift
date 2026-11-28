@@ -223,8 +223,8 @@ public final class AolaChatViewController: UIViewController {
     internal func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // The page we asked for now fills the web view (the policy lets only chat pages in).
         // Only our own navigation (a server redirect keeps the same object) shows the
-        // page: not the old page's, nor one it started itself.
-        guard isLoadPending, navigation === pendingNavigation else { return }
+        // page: not the old page's, nor one it started itself, nor a commit without one.
+        guard isLoadPending, let ours = pendingNavigation, navigation === ours else { return }
         isLoadPending = false
         pendingNavigation = nil
         webView.isHidden = false

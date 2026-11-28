@@ -35,18 +35,25 @@ private final class Clock { var now: TimeInterval = 1000 }
 @MainActor
 final class ChatViewControllerTests: XCTestCase {
     private let clock = Clock()
+    /// The navigation the chat's last load returned.
+    private var lastLoad: WKNavigation?
 
     /// A chat on screen in an active scene, showing an offline page on the chat
     /// origin (real WebKit, no network), with a test clock. With `offline: false`
-    /// its load never reaches WebKit and stays pending.
+    /// its load never reaches WebKit and stays pending; its navigation (`lastLoad`)
+    /// is a real one from another web view, for the test to commit.
     /// `page` is the address the offline page shows, as after a server redirect.
     private func make(slug: String = "test-shop", page: String = chatURL, inWindow: Bool = true,
                       offline: Bool = true) async throws -> (AolaChatViewController, () -> [URL]) {
         let vc = AolaChatViewController(slug: slug)
         var opened: [URL] = []
         vc.openOutside = { opened.append($0) }
-        vc.performLoad = { [unowned vc] _ in
-            offline ? vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: page)) : nil
+        vc.performLoad = { [unowned self, unowned vc] _ in
+            let navigation = offline
+                ? vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: page))
+                : foreignNavigation()
+            lastLoad = navigation
+            return navigation
         }
         let clock = clock
         vc.actionGate.now = { clock.now }
@@ -109,10 +116,11 @@ final class ChatViewControllerTests: XCTestCase {
 
     func testRetryShownWhenThePageProcessEnds() async throws {
         let (vc, _) = try await make(offline: false)
+        let ours = try XCTUnwrap(lastLoad)
         var loads = 0
         vc.performLoad = { _ in loads += 1; return nil }
-        vc.webView(vc.webView, didCommit: nil)
-        vc.webView(vc.webView, didFinish: nil)
+        vc.webView(vc.webView, didCommit: ours)
+        vc.webView(vc.webView, didFinish: ours)
         XCTAssertFalse(vc.isShowingRetry)
         vc.webView.navigationDelegate?.webViewWebContentProcessDidTerminate?(vc.webView)
         XCTAssertTrue(vc.isShowingRetry)
@@ -135,7 +143,7 @@ final class ChatViewControllerTests: XCTestCase {
         // Before the page commits, a sub-frame cancel leaves the page alone.
         XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/ad", type: .other, target: FakeFrame(isMain: false))), .cancel)
         XCTAssertFalse(vc.isShowingRetry)
-        vc.webView(vc.webView, didCommit: nil)
+        vc.webView(vc.webView, didCommit: try XCTUnwrap(lastLoad))
         // The page shows: a link or a script navigation it starts is cancelled, the page stays.
         XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/x", type: .linkActivated, target: FakeFrame(isMain: true))), .cancel)
         XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/y", type: .other, target: FakeFrame(isMain: true))), .cancel)
@@ -369,6 +377,17 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    /// A commit reported without a navigation object is never taken for ours, even
+    /// when our load returned none.
+    func testCommitWithoutANavigationDoesNotShowThePage() async throws {
+        let (vc, _) = try await make()
+        vc.performLoad = { _ in nil }
+        vc.reload(slug: "b-shop", ref: nil)
+        XCTAssertTrue(vc.webView.isHidden)
+        vc.webView(vc.webView, didCommit: nil)
+        XCTAssertTrue(vc.webView.isHidden, "a commit without a navigation showed the page")
+    }
+
     func testReloadBeforeTheViewLoadsLoadsOnce() {
         let vc = AolaChatViewController(slug: "a-shop")
         var requests: [URL] = []
@@ -399,7 +418,7 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertEqual(loads, 0)
         // The old page may still run: it stays hidden, even if it loads a chat page itself,
         // and can make the app do nothing.
-        vc.webView(vc.webView, didCommit: nil)
+        vc.webView(vc.webView, didCommit: foreignNavigation())
         XCTAssertTrue(vc.webView.isHidden)
         vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
         XCTAssertEqual(decide(vc, FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true))), .cancel)
