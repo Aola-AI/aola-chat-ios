@@ -6,6 +6,7 @@ import WebKit
 /// Present it, push it, or embed it as a child. When a visitor taps an event or
 /// product card, `onCardTap` is called on the main thread.
 @MainActor
+@available(iOSApplicationExtension, unavailable)
 public final class AolaChatViewController: UIViewController {
     /// Called when the visitor taps a card in the chat.
     ///
@@ -19,16 +20,13 @@ public final class AolaChatViewController: UIViewController {
     internal let webView: WKWebView
     internal private(set) var isShowingRetry = false
     /// Opens a URL outside the chat. Replaced in tests.
-    @available(iOSApplicationExtension, unavailable)
     internal var openOutside: (URL) -> Void {
         get { _openOutside ?? { UIApplication.shared.open($0) } }
         set { _openOutside = newValue }
     }
     private var _openOutside: ((URL) -> Void)?
-    /// The page the bridge answers for. Replaced in tests.
-    internal var pageURL: (() -> URL?)?
-    /// Starts a load. Replaced in tests.
-    internal var performLoad: ((URLRequest) -> Void)?
+    /// Starts a load and returns its navigation. Replaced in tests.
+    internal var performLoad: ((URLRequest) -> WKNavigation?)?
     /// Limits what the page can make the app do without a visitor tap.
     internal let actionGate = ActionGate()
 
@@ -44,6 +42,8 @@ public final class AolaChatViewController: UIViewController {
     private var handlerInstalled = false
     /// A load started by `load()` has not committed a page yet.
     private var isLoadPending = false
+    /// The navigation `load()` started; only its commit unhides the page.
+    private var pendingNavigation: WKNavigation?
 
     /// Creates a chat for the business with the given slug.
     ///
@@ -67,7 +67,7 @@ public final class AolaChatViewController: UIViewController {
 
         bridge.owner = self
         webView.navigationDelegate = bridge
-        // Creates no web view, and turns down camera and microphone requests.
+        // Creates no web view, and turns down camera, microphone and motion requests.
         webView.uiDelegate = pageUI
         // A long press on a link would load the link's page in a preview, outside the policy.
         webView.allowsLinkPreview = false
@@ -129,7 +129,7 @@ public final class AolaChatViewController: UIViewController {
         guard let url = chatURL else { return }
         isLoadPending = true
         let request = URLRequest(url: url)
-        if let performLoad = performLoad { performLoad(request) } else { webView.load(request) }
+        pendingNavigation = performLoad.map { $0(request) } ?? webView.load(request)
     }
 
     /// Shows another chat in this controller. The old page stays hidden from now
@@ -142,9 +142,13 @@ public final class AolaChatViewController: UIViewController {
         // Not on screen yet: viewDidLoad loads the new address.
         guard isViewLoaded else { return }
         setRetry(visible: false)
+        // The old page stops, and hides for good if there is nothing new to show:
+        // no keyboard left up for it, no retry for a load that cannot start.
         webView.stopLoading()
+        webView.endEditing(true)
         webView.isHidden = true
         isLoadPending = false
+        pendingNavigation = nil
         load()
     }
 
@@ -154,8 +158,10 @@ public final class AolaChatViewController: UIViewController {
     }
 
     private func setRetry(visible: Bool) {
-        isShowingRetry = visible
-        retryButton.isHidden = !visible
+        // An invalid slug has nothing to retry.
+        let show = visible && chatURL != nil
+        isShowingRetry = show
+        retryButton.isHidden = !show
     }
 
     fileprivate func loadFailed(_ error: Error) {
@@ -201,8 +207,11 @@ public final class AolaChatViewController: UIViewController {
 
     internal func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // The page we asked for now fills the web view (the policy lets only chat pages in).
-        guard isLoadPending else { return }
+        // Only our own navigation (a server redirect keeps the same object) shows the
+        // page: not the old page's, nor one it started itself.
+        guard isLoadPending, navigation === pendingNavigation else { return }
         isLoadPending = false
+        pendingNavigation = nil
         webView.isHidden = false
     }
 
@@ -218,9 +227,8 @@ public final class AolaChatViewController: UIViewController {
     // MARK: Bridge
 
     internal func handle(body: Any, isMainFrame: Bool, originProtocol: String, originHost: String) {
-        let current = pageURL.map { $0() } ?? webView.url
         guard BridgeGate.accepts(isMainFrame: isMainFrame, originProtocol: originProtocol,
-                                 originHost: originHost, currentURL: current),
+                                 originHost: originHost, currentURL: webView.url),
               let card = AolaCard.parse(body),
               // A message carries no tap: the gate decides for the handler and the outside open alike.
               actionGate.allowsAction(chatOnScreen: isChatOnScreen) else { return }
@@ -238,12 +246,12 @@ public final class AolaChatViewController: UIViewController {
         return actionGate.isSceneActive(window.windowScene)
     }
 
-    @available(iOSApplicationExtension, unavailable)
     private func open(_ url: URL) { openOutside(url) }
 }
 
 /// Receives WebKit callbacks without making the view controller an Objective-C
 /// delegate with public visibility, and keeps its own reference to it weak.
+@available(iOSApplicationExtension, unavailable)
 private final class BridgeReceiver: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     weak var owner: AolaChatViewController?
 
@@ -281,8 +289,8 @@ private final class BridgeReceiver: NSObject, WKNavigationDelegate, WKScriptMess
     }
 }
 
-/// Answers what the page asks of the app: no new web view, ever, and no camera
-/// or microphone. (WebKit has no public hook for location; the chat never asks.)
+/// Answers what the page asks of the app: no new web view, ever, and no camera,
+/// microphone or motion sensors. (WebKit has no public hook for location; the chat never asks.)
 private final class PageUIDelegate: NSObject, WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -292,6 +300,14 @@ private final class PageUIDelegate: NSObject, WKUIDelegate {
     @available(iOS 15.0, *)
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
+        decisionHandler(.deny)
+    }
+
+    /// Motion and orientation sensors: the chat has no use for them.
+    @available(iOS 15.0, *)
+    func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo,
                  decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
         decisionHandler(.deny)
     }

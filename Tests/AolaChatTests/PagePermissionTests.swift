@@ -38,6 +38,28 @@ final class PagePermissionTests: XCTestCase {
         }
     }
 
+    /// Device motion and orientation sensors: turned down, like camera and microphone.
+    @available(iOS 15.0, *)
+    func testDeviceMotionAndOrientationDenied() async throws {
+        let page = OfflinePage(cardResult: nil)
+        defer { page.close() }
+        let catcher = FrameCatcher()
+        let controller = page.vc.webView.configuration.userContentController
+        controller.add(catcher, name: "frameProbe")
+        defer { controller.removeScriptMessageHandler(forName: "frameProbe") }
+        try await page.load("<p>hi</p>")
+        await page.js("webkit.messageHandlers.frameProbe.postMessage(1); 1")
+        try await page.waitUntil(3) { catcher.frame != nil }
+        let frame = try XCTUnwrap(catcher.frame)
+        let delegate = try XCTUnwrap(page.vc.webView.uiDelegate, "no uiDelegate: WebKit would prompt")
+        let box = DecisionBox()
+        let responds = delegate.responds(to: #selector(WKUIDelegate.webView(_:requestDeviceOrientationAndMotionPermissionFor:initiatedByFrame:decisionHandler:)))
+        XCTAssertTrue(responds, "delegate does not answer motion permission requests")
+        delegate.webView?(page.vc.webView, requestDeviceOrientationAndMotionPermissionFor: frame.securityOrigin,
+                          initiatedByFrame: frame) { box.value = $0 }
+        XCTAssertEqual(box.value, .deny)
+    }
+
     /// With the UI delegate in place, page script with no tap still opens no window:
     /// pop-ups never reach the policy or the delegate.
     func testScriptOpensNoWindow() async throws {

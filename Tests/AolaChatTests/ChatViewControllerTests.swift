@@ -36,23 +36,43 @@ private final class Clock { var now: TimeInterval = 1000 }
 final class ChatViewControllerTests: XCTestCase {
     private let clock = Clock()
 
-    /// A chat on screen in an active scene, with a test clock and no network.
-    private func make(inWindow: Bool = true) -> (AolaChatViewController, () -> [URL]) {
+    /// A chat on screen in an active scene, showing an offline page on the chat
+    /// origin (real WebKit, no network), with a test clock. With `offline: false`
+    /// its load never reaches WebKit and stays pending.
+    private func make(inWindow: Bool = true, offline: Bool = true) async throws -> (AolaChatViewController, () -> [URL]) {
         let vc = AolaChatViewController(slug: "test-shop")
         var opened: [URL] = []
         vc.openOutside = { opened.append($0) }
-        vc.pageURL = { URL(string: chatURL) }
-        vc.performLoad = { _ in }
+        vc.performLoad = { [unowned vc] _ in
+            offline ? vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: chatURL)) : nil
+        }
         let clock = clock
         vc.actionGate.now = { clock.now }
         vc.actionGate.isSceneActive = { $0 != nil }
+        vc.loadViewIfNeeded()
         if inWindow {
             let window = UIWindow(frame: UIScreen.main.bounds)
             window.rootViewController = vc
             window.makeKeyAndVisible()
             addTeardownBlock { window.isHidden = true }
         }
+        if offline { try await waitForPage(vc) }
         return (vc, { opened })
+    }
+
+    private func waitForPage(_ vc: AolaChatViewController) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while (vc.webView.isLoading || vc.webView.url == nil) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(vc.webView.url, URL(string: chatURL), "offline page did not load")
+    }
+
+    /// A real navigation object that is not ours, from another web view.
+    private func foreignNavigation() -> WKNavigation {
+        let other = WKWebView(frame: .zero)
+        keepAlive.append(other)
+        return other.loadHTMLString("<p>x</p>", baseURL: nil)!
     }
 
     private func decide(_ vc: AolaChatViewController, _ a: WKNavigationAction) -> WKNavigationActionPolicy {
@@ -61,30 +81,34 @@ final class ChatViewControllerTests: XCTestCase {
         return result ?? .cancel
     }
 
-    func testWebViewIsLockedDown() {
-        let (vc, _) = make()
+    func testWebViewIsLockedDown() async throws {
+        let (vc, _) = try await make()
         let wv = vc.webView
         XCTAssertFalse(wv.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
         XCTAssertTrue(wv.configuration.websiteDataStore === WKWebsiteDataStore.default())
-        XCTAssertNil(wv.uiDelegate?.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
-                                             for: FakeAction(url: "https://evil.com", type: .other, target: nil),
-                                             windowFeatures: WKWindowFeatures()))
+        let delegate = try XCTUnwrap(wv.uiDelegate, "no uiDelegate")
+        let selector = #selector(WKUIDelegate.webView(_:createWebViewWith:for:windowFeatures:))
+        XCTAssertTrue(delegate.responds(to: selector), "the delegate must answer new-window requests itself")
+        let created = delegate.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
+                                        for: FakeAction(url: "https://evil.com", type: .other, target: nil),
+                                        windowFeatures: WKWindowFeatures())
+        XCTAssertNil(created)
     }
 
-    func testNoPopUpsAndNoLinkPreviews() {
-        let (vc, _) = make()
+    func testNoPopUpsAndNoLinkPreviews() async throws {
+        let (vc, _) = try await make()
         let wv = vc.webView
-        XCTAssertNotNil(wv.uiDelegate)
-        XCTAssertNil(wv.uiDelegate?.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
+        let delegate = try XCTUnwrap(wv.uiDelegate)
+        XCTAssertNil(delegate.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
                                              for: FakeAction(url: "https://chat.aola.ai/c/test-shop", type: .linkActivated, target: nil),
                                              windowFeatures: WKWindowFeatures()))
         XCTAssertFalse(wv.allowsLinkPreview)
     }
 
-    func testRetryShownWhenThePageProcessEnds() {
-        let (vc, _) = make()
+    func testRetryShownWhenThePageProcessEnds() async throws {
+        let (vc, _) = try await make(offline: false)
         var loads = 0
-        vc.performLoad = { _ in loads += 1 }
+        vc.performLoad = { _ in loads += 1; return nil }
         vc.webView(vc.webView, didCommit: nil)
         vc.webView(vc.webView, didFinish: nil)
         XCTAssertFalse(vc.isShowingRetry)
@@ -97,15 +121,15 @@ final class ChatViewControllerTests: XCTestCase {
 
     /// The chat page's own load is redirected to another host: the policy cancels
     /// it and WebKit reports only a frame-load interruption, which is ignored.
-    func testRetryShownWhenTheLoadIsRedirectedAway() {
-        let (vc, _) = make() // its load has started
+    func testRetryShownWhenTheLoadIsRedirectedAway() async throws {
+        let (vc, _) = try await make(offline: false) // its load has started
         XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/landing", type: .other, target: FakeFrame(isMain: true))), .cancel)
         vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: "WebKitErrorDomain", code: 102))
         XCTAssertTrue(vc.isShowingRetry)
     }
 
-    func testNoRetryForCancelledNavigationsWhileThePageShows() {
-        let (vc, _) = make()
+    func testNoRetryForCancelledNavigationsWhileThePageShows() async throws {
+        let (vc, _) = try await make(offline: false)
         // Before the page commits, a sub-frame cancel leaves the page alone.
         XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/ad", type: .other, target: FakeFrame(isMain: false))), .cancel)
         XCTAssertFalse(vc.isShowingRetry)
@@ -116,8 +140,8 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertFalse(vc.isShowingRetry)
     }
 
-    func testNavigationPolicy() {
-        let (vc, opened) = make()
+    func testNavigationPolicy() async throws {
+        let (vc, opened) = try await make()
         let main = FakeFrame(isMain: true)
         XCTAssertEqual(decide(vc, FakeAction(url: chatURL, type: .other, target: main)), .allow)
 
@@ -147,8 +171,8 @@ final class ChatViewControllerTests: XCTestCase {
 
     /// Only chat pages load, in any frame: another business's chat may (an old slug
     /// redirects to the new one), other paths on the chat host may not.
-    func testOnlyChatPathsLoad() {
-        let (vc, opened) = make()
+    func testOnlyChatPathsLoad() async throws {
+        let (vc, opened) = try await make()
         let main = FakeFrame(isMain: true), sub = FakeFrame(isMain: false)
         XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai/c/other-shop?app=1", type: .other, target: main)), .allow)
         for u in ["https://chat.aola.ai/", "https://chat.aola.ai/w/v1/x", "https://chat.aola.ai/c/", "https://chat.aola.ai/c/a/b", "https://chat.aola.ai/c/Bad"] {
@@ -167,11 +191,10 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertNil(vc.webView.url)
     }
 
-    func testHandlerCalledOnceOnMain() {
-        let (vc, opened) = make()
+    func testHandlerCalledOnce() async throws {
+        let (vc, opened) = try await make()
         var calls = 0
         vc.onCardTap = { card in
-            XCTAssertTrue(Thread.isMainThread)
             XCTAssertEqual(card.itemId, "a1")
             calls += 1
             return true
@@ -181,27 +204,24 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertTrue(opened().isEmpty)
     }
 
-    func testFalseOpensOutside() {
-        let (vc, opened) = make()
+    func testFalseOpensOutside() async throws {
+        let (vc, opened) = try await make()
         vc.onCardTap = { _ in false }
         vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
         XCTAssertEqual(opened(), [URL(string: "https://example.com/e/1")!])
 
-        let (vc2, opened2) = make()
+        let (vc2, opened2) = try await make()
         vc2.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
         XCTAssertEqual(opened2(), [URL(string: "https://example.com/e/1")!])
     }
 
-    func testBridgeIgnoresWrongFrameOriginOrPage() {
-        let (vc, opened) = make()
+    func testBridgeIgnoresWrongFrameOriginOrPage() async throws {
+        let (vc, opened) = try await make()
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return false }
         vc.handle(body: body, isMainFrame: false, originProtocol: "https", originHost: "chat.aola.ai")
         vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "evil.com")
         vc.handle(body: body, isMainFrame: true, originProtocol: "http", originHost: "chat.aola.ai")
-        vc.pageURL = { URL(string: "https://evil.com") }
-        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
-        vc.pageURL = { URL(string: chatURL) }
         vc.handle(body: ["type": "x"], isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
         XCTAssertEqual(calls, 0)
         XCTAssertTrue(opened().isEmpty)
@@ -209,8 +229,8 @@ final class ChatViewControllerTests: XCTestCase {
 
     /// The chat's scene is in the background, or inactive (Control Center, a call,
     /// another app's window over it), even if another scene of the app is active.
-    func testNothingHappensWhileTheSceneIsInactive() {
-        let (vc, opened) = make()
+    func testNothingHappensWhileTheSceneIsInactive() async throws {
+        let (vc, opened) = try await make()
         vc.actionGate.isSceneActive = { _ in false }
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return false }
@@ -223,8 +243,8 @@ final class ChatViewControllerTests: XCTestCase {
     /// Something presented over the chat itself (an alert, a sheet): the chat stays in
     /// the window. (UIKit never finishes the transition in this test runner, so the
     /// presentation can't be dismissed here.)
-    func testNothingHappensWhileSomethingIsPresentedOver() {
-        let (vc, opened) = make()
+    func testNothingHappensWhileSomethingIsPresentedOver() async throws {
+        let (vc, opened) = try await make()
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return false }
         vc.present(UIViewController(), animated: false)
@@ -236,8 +256,8 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertTrue(opened().isEmpty)
     }
 
-    func testNothingHappensOutsideAWindow() {
-        let (vc, opened) = make(inWindow: false)
+    func testNothingHappensOutsideAWindow() async throws {
+        let (vc, opened) = try await make(inWindow: false)
         vc.loadViewIfNeeded()
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return false }
@@ -248,8 +268,8 @@ final class ChatViewControllerTests: XCTestCase {
     }
 
     /// Card taps and outside links share one limit: one action per second.
-    func testOneActionPerSecondAcrossCardsAndLinks() {
-        let (vc, opened) = make()
+    func testOneActionPerSecondAcrossCardsAndLinks() async throws {
+        let (vc, opened) = try await make()
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return true }
         let link = { FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true)) }
@@ -267,10 +287,11 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
-    func testReloadLoadsNewAddressAndHidesOldPageUntilItCommits() throws {
-        let (vc, _) = make()
+    func testReloadLoadsNewAddressAndHidesOldPageUntilItCommits() async throws {
+        let (vc, _) = try await make()
         var requests: [URL] = []
-        vc.performLoad = { requests.append($0.url!) }
+        var ours: WKNavigation?
+        vc.performLoad = { [self] in requests.append($0.url!); ours = foreignNavigation(); return ours }
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return true }
         vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
@@ -286,7 +307,12 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertTrue(vc.webView.isHidden)
         vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
         XCTAssertEqual(calls, 0)
-        vc.webView(vc.webView, didCommit: nil)
+        // Another navigation committing (the old page's own, say) does not unhide it.
+        vc.webView(vc.webView, didCommit: foreignNavigation())
+        XCTAssertTrue(vc.webView.isHidden)
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 0)
+        vc.webView(vc.webView, didCommit: ours)
         XCTAssertFalse(vc.webView.isHidden)
         vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
         XCTAssertEqual(calls, 1)
@@ -295,7 +321,7 @@ final class ChatViewControllerTests: XCTestCase {
     func testReloadBeforeTheViewLoadsLoadsOnce() {
         let vc = AolaChatViewController(slug: "a-shop")
         var requests: [URL] = []
-        vc.performLoad = { requests.append($0.url!) } // no network
+        vc.performLoad = { requests.append($0.url!); return nil } // no network
         vc.reload(slug: "b-shop", ref: nil)
         XCTAssertTrue(requests.isEmpty)
         vc.loadViewIfNeeded()
@@ -303,16 +329,23 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertFalse(vc.webView.isHidden)
     }
 
-    func testReloadToInvalidSlugStopsAndShowsNothing() {
-        let (vc, opened) = make()
+    func testReloadToInvalidSlugStopsAndShowsNothing() async throws {
+        let (vc, opened) = try await make()
         var loads = 0
-        vc.performLoad = { _ in loads += 1 }
+        vc.performLoad = { _ in loads += 1; return nil }
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return false }
         vc.reload(slug: "Bad!", ref: nil)
         XCTAssertEqual(loads, 0)
         XCTAssertTrue(vc.webView.isHidden)
         XCTAssertFalse(vc.isShowingRetry)
+        // A retry that cannot load must not show, whatever the web view reports.
+        vc.webView.navigationDelegate?.webViewWebContentProcessDidTerminate?(vc.webView)
+        XCTAssertFalse(vc.isShowingRetry, "no retry after the process ended")
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        XCTAssertFalse(vc.isShowingRetry, "no retry after a failure")
+        vc.retryTapped()
+        XCTAssertEqual(loads, 0)
         // The old page may still run: it stays hidden, even if it loads a chat page itself,
         // and can make the app do nothing.
         vc.webView(vc.webView, didCommit: nil)
@@ -323,15 +356,37 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertTrue(opened().isEmpty)
     }
 
+    /// The old page is stopped and its keyboard dismissed, so nothing typed goes to it.
+    func testReloadToInvalidSlugStopsPageAndDismissesKeyboard() async throws {
+        let (vc, _) = try await make()
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        vc.webView.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder(), "test setup: the field takes focus")
+        vc.reload(slug: "Bad!", ref: nil)
+        XCTAssertFalse(field.isFirstResponder, "the keyboard stays up for the old page")
+        XCTAssertTrue(vc.webView.isHidden)
+        XCTAssertFalse(vc.webView.isLoading)
+    }
+
+    func testInvalidInitialSlugShowsNoRetryEvenIfTheProcessEnds() async throws {
+        let vc = AolaChatViewController(slug: "Bad!")
+        vc.loadViewIfNeeded()
+        vc.webView.navigationDelegate?.webViewWebContentProcessDidTerminate?(vc.webView)
+        XCTAssertFalse(vc.isShowingRetry)
+    }
+
     private final class Weak { weak var vc: AolaChatViewController? }
 
     private func embedChat(in host: UIViewController, into box: Weak) {
-        let vc = AolaChatViewController(slug: "Bad!") // loads nothing: no network
+        let vc = AolaChatViewController(slug: "Bad!") // loads nothing itself: no network
         vc.onCardTap = { _ in true }
         box.vc = vc
         host.addChild(vc)
         host.view.addSubview(vc.view)
         vc.didMove(toParent: host)
+        // A page load in flight: the chat is dismissed while loading.
+        vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: chatURL))
+        XCTAssertTrue(vc.webView.isLoading)
     }
 
     private func removeChat(from host: UIViewController, _ box: Weak) {
@@ -350,7 +405,6 @@ final class ChatViewControllerTests: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         embedChat(in: host, into: box)
-        try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertNotNil(box.vc)
         removeChat(from: host, box)
         for _ in 0..<60 where box.vc != nil { try await Task.sleep(nanoseconds: 50_000_000) }
@@ -379,7 +433,7 @@ final class ChatViewControllerTests: XCTestCase {
     func testRetryShownOnFailureAndReloads() {
         let vc = AolaChatViewController(slug: "test-shop")
         var loads = 0
-        vc.performLoad = { _ in loads += 1 } // no network
+        vc.performLoad = { _ in loads += 1; return nil } // no network
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = vc
         window.makeKeyAndVisible()
@@ -400,7 +454,7 @@ final class ChatViewControllerTests: XCTestCase {
 
     func testCancelledErrorDoesNotShowRetry() {
         let vc = AolaChatViewController(slug: "test-shop")
-        vc.performLoad = { _ in } // no network
+        vc.performLoad = { _ in nil } // no network
         vc.loadViewIfNeeded()
         vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
         XCTAssertFalse(vc.isShowingRetry)

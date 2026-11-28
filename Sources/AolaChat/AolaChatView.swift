@@ -5,6 +5,7 @@ import SwiftUI
 /// If `slug` or `ref` changes while the view stays on screen, for example in a
 /// detail pane that shows another business, the view loads the new chat. Until
 /// it has loaded, the previous chat is hidden. A new slug that is invalid shows nothing.
+@available(iOSApplicationExtension, unavailable)
 public struct AolaChatView: UIViewControllerRepresentable {
     private let slug: String
     private let ref: String?

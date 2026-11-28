@@ -28,7 +28,7 @@ final class ChatViewUpdateTests: XCTestCase {
     private func show(_ model: ChatModel) async throws {
         let pane = ChatPane(model: model) { [unowned self] vc in
             controllers.append(vc)
-            vc.performLoad = { [unowned self] in requests.append($0.url!) } // no network
+            vc.performLoad = { [unowned self] in requests.append($0.url!); return nil } // no network
         }
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = UIHostingController(rootView: pane)
