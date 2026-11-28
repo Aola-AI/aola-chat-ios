@@ -44,6 +44,34 @@ final class CardMessageTests: XCTestCase {
         }
     }
 
+    /// Four keys, but one of them is not a card key: rejected, as the count alone is not enough.
+    func testFourKeysWithOneUnknownRejected() {
+        for known in ["type", "url", "item_id", "kind"] {
+            var fields = valid
+            fields[known] = nil
+            fields["extra"] = "x"
+            XCTAssertEqual(fields.count, 4)
+            XCTAssertNil(AolaCard.parse(fields), "\(known) replaced by extra")
+        }
+    }
+
+    /// The whole message is at most 4096 bytes as JSON, measured as the parser does
+    /// (`JSONSerialization` of the four strings): exactly 4096 passes, 4097 does not.
+    func testMessageSizeBoundary() throws {
+        func fields(padding: Int) -> [String: String] {
+            var f = valid
+            f["url"] = "https://x.ge/" + String(repeating: "a", count: padding)
+            return f
+        }
+        let base = try JSONSerialization.data(withJSONObject: fields(padding: 0)).count
+        let exact = fields(padding: 4096 - base)
+        XCTAssertEqual(try JSONSerialization.data(withJSONObject: exact).count, 4096)
+        XCTAssertNotNil(AolaCard.parse(exact))
+        let over = fields(padding: 4097 - base)
+        XCTAssertEqual(try JSONSerialization.data(withJSONObject: over).count, 4097)
+        XCTAssertNil(AolaCard.parse(over))
+    }
+
     func testTripwireCountsReads() {
         let (s, counter) = tripwire(length: 3)
         XCTAssertEqual(s.length, 3)
@@ -106,7 +134,9 @@ final class CardMessageTests: XCTestCase {
             ["type": "aola:open", "url": "https://x.ge", "item_id": "", "kind": "event"],
             ["type": "aola:open", "url": "https://x.ge", "item_id": String(repeating: "a", count: 65), "kind": "event"],
             ["type": "aola:open", "url": "https://x.ge", "kind": "event"],
-            ["type": "aola:open", "url": "https://x.ge", "item_id": "a", "kind": "event", "extra": Date()],
+            // Five keys (a fifth of any kind), and a body that is not a dictionary at all.
+            ["type": "aola:open", "url": "https://x.ge", "item_id": "a", "kind": "event", "extra": "x"],
+            ["aola:open", "https://x.ge", "a", "event"],
         ]
         for b in bad { XCTAssertNil(AolaCard.parse(b), "\(b)") }
     }

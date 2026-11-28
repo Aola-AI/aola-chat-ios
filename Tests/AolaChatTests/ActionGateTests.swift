@@ -51,6 +51,8 @@ final class ActionGateTests: XCTestCase {
         defer { window.isHidden = true }
         let scene = try XCTUnwrap(window.windowScene)
         XCTAssertEqual(gate.isSceneActive(scene), scene.activationState == .foregroundActive)
-        XCTAssertEqual(scene.activationState, .foregroundActive, "test runner's scene")
+        // Whether the runner's scene is in the foreground depends on the machine.
+        try XCTSkipUnless(scene.activationState == .foregroundActive, "the runner's scene is not foreground-active")
+        XCTAssertTrue(gate.isSceneActive(scene))
     }
 }

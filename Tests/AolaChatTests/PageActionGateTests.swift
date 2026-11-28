@@ -91,21 +91,28 @@ final class PageActionGateTests: XCTestCase {
     }
 
     /// Off screen, like a tab that is not selected or a chat under a pushed screen.
+    /// The same page and script then act once it is back on screen, so the quiet
+    /// before it is the gate's doing, not a broken setup.
     func testNothingHappensWhileOffScreen() async throws {
         let page = OfflinePage(cardResult: false)
         defer { page.close() }
         try await page.load("<a id=l href=\"tel:+10000000000\">x</a>")
+        let script = """
+            document.getElementById('l').click();
+            for (let i = 0; i < 20; i++) webkit.messageHandlers.aola.postMessage(\(card)); 1
+            """
         page.vc.view.removeFromSuperview() // still a child, still alive
         XCTAssertNil(page.vc.viewIfLoaded?.window)
-        for _ in 0..<5 {
-            await page.js("""
-                document.getElementById('l').click();
-                for (let i = 0; i < 20; i++) webkit.messageHandlers.aola.postMessage(\(card)); 1
-                """)
-            try await page.waitUntil(0.25) { false }
-        }
+        await page.js(script)
         await page.drain()
+        try await page.waitUntil(0.3) { false } // the link click reaches the policy asynchronously
         XCTAssertEqual(page.cards.count, 0)
         XCTAssertEqual(page.opened.count, 0)
+
+        page.host.view.addSubview(page.vc.view)
+        await page.js(script)
+        // The click and the messages share one limit: at least one of them acts.
+        try await page.waitUntil(3) { !page.cards.isEmpty || !page.opened.isEmpty }
+        XCTAssertGreaterThanOrEqual(page.cards.count + page.opened.count, 1, "back on screen the page can act again")
     }
 }

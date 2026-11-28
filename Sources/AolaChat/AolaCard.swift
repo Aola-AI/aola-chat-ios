@@ -23,7 +23,6 @@ public struct AolaCard: Equatable, Sendable {
     }
 
     private static let maxBytes = 4096
-    private static let maxKeys = 8
     private static let maxItemIdBytes = 64
     /// The only keys a card message has, and the most UTF-16 units each value may have.
     private static let fields: [(key: String, maxLength: Int)] = [
@@ -35,7 +34,7 @@ public struct AolaCard: Equatable, Sendable {
         // The body is hostile and may be huge. Look at it as Foundation objects
         // first: casts to NSDictionary and NSString copy nothing, and `length` reads
         // no characters. Nothing is bridged to Swift until every part is known small.
-        guard let dict = body as? NSDictionary, dict.count <= maxKeys,
+        guard let dict = body as? NSDictionary,
               // Exactly the four keys: any other key fails without being read.
               dict.count == fields.count
         else { return nil }

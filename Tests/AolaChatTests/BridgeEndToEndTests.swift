@@ -8,75 +8,63 @@ import WebKit
 final class BridgeEndToEndTests: XCTestCase {
     private let post = "window.webkit.messageHandlers.aola.postMessage({type:'aola:open',url:'https://example.com/e/1',item_id:'a1b2c3d4',kind:'event'}); 1"
 
-    private func evalJS(_ wv: WKWebView, _ js: String) async -> String {
-        await withCheckedContinuation { c in
-            wv.evaluateJavaScript(js) { r, e in c.resume(returning: String(describing: r ?? e as Any)) }
-        }
-    }
-
-    /// An embedded chat controller showing an offline page on the chat origin.
-    private func makeEmbedded() async throws -> (AolaChatViewController, UIViewController, UIWindow) {
-        let host = UIViewController()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        let vc = AolaChatViewController(slug: "Bad!") // loads nothing itself
-        host.addChild(vc)
-        host.view.addSubview(vc.view)
-        vc.didMove(toParent: host)
-        vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: "https://chat.aola.ai/c/test-shop")!)
-        let deadline = Date().addingTimeInterval(10)
-        while vc.webView.isLoading || vc.webView.url == nil {
-            if Date() > deadline { XCTFail("offline page did not load"); break }
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
-        return (vc, host, window)
-    }
-
     func testHandlerRegisteredAndCardDeliveredThroughRealWebKit() async throws {
-        let (vc, _, window) = try await makeEmbedded()
-        defer { window.isHidden = true }
-        var cards: [AolaCard] = []
-        vc.onCardTap = { cards.append($0); return true }
-        let type = await evalJS(vc.webView, "typeof window.webkit.messageHandlers.aola")
+        let page = OfflinePage(cardResult: true)
+        defer { page.close() }
+        try await page.load("hi")
+        let type = await page.js("typeof window.webkit.messageHandlers.aola")
         XCTAssertEqual(type, "object")
-        _ = await evalJS(vc.webView, post)
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(cards.count, 1)
-        XCTAssertEqual(cards.first?.itemId, "a1b2c3d4")
-        XCTAssertEqual(cards.first?.url.absoluteString, "https://example.com/e/1")
+        await page.js(post)
+        try await page.waitUntil(3) { !page.cards.isEmpty }
+        XCTAssertEqual(page.cards.count, 1)
+        XCTAssertEqual(page.cards.first?.card.itemId, "a1b2c3d4")
+        XCTAssertEqual(page.cards.first?.card.url.absoluteString, "https://example.com/e/1")
+    }
+
+    /// The handler runs on the main thread, once per tap (the test class is main-actor
+    /// isolated, so a call from another thread would trap).
+    func testHandlerRunsOnTheMainThreadOnce() async throws {
+        let page = OfflinePage(cardResult: nil)
+        defer { page.close() }
+        var threads: [Bool] = []
+        page.vc.onCardTap = { _ in threads.append(Thread.isMainThread); return true }
+        try await page.load("hi")
+        await page.js(post)
+        try await page.waitUntil(3) { !threads.isEmpty }
+        await page.drain()
+        XCTAssertEqual(threads, [true])
     }
 
     func testSubframeMessageIgnored() async throws {
-        let (vc, _, window) = try await makeEmbedded()
-        defer { window.isHidden = true }
-        var calls = 0
-        vc.onCardTap = { _ in calls += 1; return true }
-        // A same-origin about:blank iframe posts the same message.
-        _ = await evalJS(vc.webView, """
+        let page = OfflinePage(cardResult: true)
+        defer { page.close() }
+        try await page.load("hi")
+        // A same-origin about:blank iframe posts the same message. The script reports
+        // whether the iframe really had the handler and posted.
+        let posted = await page.js("""
             var f = document.createElement('iframe'); document.body.appendChild(f);
             var h = f.contentWindow.webkit && f.contentWindow.webkit.messageHandlers.aola;
             if (h) { h.postMessage({type:'aola:open',url:'https://example.com/e/1',item_id:'a1b2c3d4',kind:'event'}); }
-            1
+            String(!!h)
             """)
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(posted, "true", "the iframe has no handler: the test proves nothing")
+        await page.drain()
+        XCTAssertEqual(page.cards.count, 0)
         // Sanity: the main frame still works in the same page.
-        _ = await evalJS(vc.webView, post)
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(calls, 1)
+        await page.js(post)
+        try await page.waitUntil(3) { !page.cards.isEmpty }
+        XCTAssertEqual(page.cards.count, 1)
     }
 
     func testNoMessagesAfterRemoval() async throws {
-        let (vc, _, window) = try await makeEmbedded()
-        defer { window.isHidden = true }
-        var calls = 0
-        vc.onCardTap = { _ in calls += 1; return true }
-        vc.willMove(toParent: nil)
-        vc.view.removeFromSuperview()
-        vc.removeFromParent()
-        _ = await evalJS(vc.webView, post)
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(calls, 0)
+        let page = OfflinePage(cardResult: true)
+        defer { page.close() }
+        try await page.load("hi")
+        page.vc.willMove(toParent: nil)
+        page.vc.view.removeFromSuperview()
+        page.vc.removeFromParent()
+        await page.js(post)
+        await page.drain()
+        XCTAssertEqual(page.cards.count, 0)
     }
 }

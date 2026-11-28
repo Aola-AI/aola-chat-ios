@@ -41,6 +41,22 @@ final class LinkPolicyTests: XCTestCase {
         }
     }
 
+    /// Backslash and scheme-only tricks that some parsers read as a different host.
+    func testBackslashAndOpaqueTricksRefused() {
+        for u in ["https://chat.aola.ai\\@evil.com", "https://evil.com\\@chat.aola.ai", "https:chat.aola.ai",
+                  "https://chat.aola.ai\\@evil.com/c/my-shop", "https://evil.com\\@chat.aola.ai/c/my-shop"] {
+            XCTAssertFalse(LinkPolicy.isChatPage(URL(string: u)), u)
+        }
+    }
+
+    /// Spellings WebKit resolves to the very same host and port, so refusing them
+    /// would only break a real redirect: `%2E` is a dot, and a leading zero is still 443.
+    func testSpellingsOfTheSameHostAccepted() {
+        for u in ["https://chat%2Eaola.ai/c/test-shop", "https://chat.aola.ai:0443/c/test-shop"] {
+            XCTAssertTrue(LinkPolicy.isChatPage(URL(string: u)), u)
+        }
+    }
+
     func testOutsideOnlySafeSchemes() {
         for u in ["https://x.ge/a", "HTTPS://x.ge", "mailto:a@b.ge", "tel:+995555"] {
             XCTAssertNotNil(LinkPolicy.outsideURL(URL(string: u)!), u)

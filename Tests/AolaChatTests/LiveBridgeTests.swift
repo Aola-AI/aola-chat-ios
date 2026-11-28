@@ -8,13 +8,7 @@ import WebKit
 @testable import AolaChat
 
 @MainActor
-final class LiveBridgeTests: XCTestCase, WKNavigationDelegate {
-    private var finished: XCTestExpectation?
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        finished?.fulfill()
-    }
-
+final class LiveBridgeTests: XCTestCase {
     func testBridgeDeliversCardFromRealPage() async throws {
         guard let slug = ProcessInfo.processInfo.environment["AOLA_TEST_SLUG"], !slug.isEmpty else {
             throw XCTSkip("AOLA_TEST_SLUG is not set")
