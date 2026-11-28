@@ -57,6 +57,18 @@ final class LinkPolicyTests: XCTestCase {
         }
     }
 
+    /// The slug of a chat page, which the policy compares with the page shown; nil for
+    /// anything that is not a chat page.
+    func testChatSlug() {
+        XCTAssertEqual(LinkPolicy.chatSlug(URL(string: "https://chat.aola.ai/c/my-shop?app=1&ref=ios")), "my-shop")
+        XCTAssertEqual(LinkPolicy.chatSlug(URL(string: "HTTPS://Chat.Aola.AI:443/c/other-shop#top")), "other-shop")
+        for u in ["https://chat.aola.ai/w/v1/x", "https://evil.com/c/my-shop", "https://chat.aola.ai/c/my-shop/",
+                  "http://chat.aola.ai/c/my-shop", "https://chat.aola.ai@evil.com/c/my-shop"] {
+            XCTAssertNil(LinkPolicy.chatSlug(URL(string: u)), u)
+        }
+        XCTAssertNil(LinkPolicy.chatSlug(nil))
+    }
+
     func testOutsideOnlySafeSchemes() {
         for u in ["https://x.ge/a", "HTTPS://x.ge", "mailto:a@b.ge", "tel:+995555"] {
             XCTAssertNotNil(LinkPolicy.outsideURL(URL(string: u)!), u)

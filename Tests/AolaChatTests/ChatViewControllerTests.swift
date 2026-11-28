@@ -39,12 +39,14 @@ final class ChatViewControllerTests: XCTestCase {
     /// A chat on screen in an active scene, showing an offline page on the chat
     /// origin (real WebKit, no network), with a test clock. With `offline: false`
     /// its load never reaches WebKit and stays pending.
-    private func make(inWindow: Bool = true, offline: Bool = true) async throws -> (AolaChatViewController, () -> [URL]) {
-        let vc = AolaChatViewController(slug: "test-shop")
+    /// `page` is the address the offline page shows, as after a server redirect.
+    private func make(slug: String = "test-shop", page: String = chatURL, inWindow: Bool = true,
+                      offline: Bool = true) async throws -> (AolaChatViewController, () -> [URL]) {
+        let vc = AolaChatViewController(slug: slug)
         var opened: [URL] = []
         vc.openOutside = { opened.append($0) }
         vc.performLoad = { [unowned vc] _ in
-            offline ? vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: chatURL)) : nil
+            offline ? vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: page)) : nil
         }
         let clock = clock
         vc.actionGate.now = { clock.now }
@@ -56,16 +58,16 @@ final class ChatViewControllerTests: XCTestCase {
             window.makeKeyAndVisible()
             addTeardownBlock { window.isHidden = true }
         }
-        if offline { try await waitForPage(vc) }
+        if offline { try await waitForPage(vc, at: page) }
         return (vc, { opened })
     }
 
-    private func waitForPage(_ vc: AolaChatViewController) async throws {
+    private func waitForPage(_ vc: AolaChatViewController, at page: String = chatURL) async throws {
         let deadline = Date().addingTimeInterval(10)
         while (vc.webView.isLoading || vc.webView.url == nil) && Date() < deadline {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
-        XCTAssertEqual(vc.webView.url, URL(string: chatURL), "offline page did not load")
+        XCTAssertEqual(vc.webView.url, URL(string: page), "offline page did not load")
     }
 
     /// A real navigation object that is not ours, from another web view.
@@ -183,6 +185,55 @@ final class ChatViewControllerTests: XCTestCase {
         // A link to another path on the chat host opens outside, like any link.
         XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai/w/v1/x", type: .linkActivated, target: main)), .cancel)
         XCTAssertEqual(opened(), [URL(string: "https://chat.aola.ai/w/v1/x")!])
+    }
+
+    /// Every link in the chat opens a new window (`target=_blank`), and the chat never
+    /// creates one: a new-window navigation never loads, even to a chat page. It opens
+    /// outside, through the gate.
+    func testNewWindowNavigationsOpenOutsideEvenToAChatPage() async throws {
+        let (vc, opened) = try await make()
+        let other = "https://chat.aola.ai/c/other-shop?app=1"
+        XCTAssertEqual(decide(vc, FakeAction(url: other, type: .linkActivated, target: nil)), .cancel)
+        XCTAssertEqual(opened(), [URL(string: other)!])
+        clock.now += 1
+        XCTAssertEqual(decide(vc, FakeAction(url: chatURL, type: .linkActivated, target: nil)), .cancel)
+        XCTAssertEqual(opened(), [URL(string: other)!, URL(string: chatURL)!])
+        // Through the gate: within the second, or with the chat off screen, nothing opens.
+        XCTAssertEqual(decide(vc, FakeAction(url: other, type: .linkActivated, target: nil)), .cancel)
+        clock.now += 1
+        vc.actionGate.isSceneActive = { _ in false }
+        XCTAssertEqual(decide(vc, FakeAction(url: other, type: .linkActivated, target: nil)), .cancel)
+        XCTAssertEqual(opened().count, 2)
+    }
+
+    /// A link to another business's chat opens outside, in the browser, through the
+    /// gate. The chat's own page, its reloads and redirects (an old slug to the new
+    /// one) still load in place.
+    func testLinkToAnotherChatOpensOutside() async throws {
+        let (vc, opened) = try await make()
+        let main = FakeFrame(isMain: true)
+        let other = "https://chat.aola.ai/c/other-shop?app=1"
+        XCTAssertEqual(decide(vc, FakeAction(url: other, type: .linkActivated, target: main)), .cancel)
+        XCTAssertEqual(opened(), [URL(string: other)!])
+        clock.now += 1
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai/c/test-shop?lang=en", type: .linkActivated, target: main)), .allow)
+        XCTAssertEqual(decide(vc, FakeAction(url: chatURL, type: .reload, target: main)), .allow)
+        XCTAssertEqual(decide(vc, FakeAction(url: other, type: .other, target: main)), .allow)
+        XCTAssertEqual(opened().count, 1)
+        vc.actionGate.isSceneActive = { _ in false }
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai/c/third-shop", type: .linkActivated, target: main)), .cancel)
+        XCTAssertEqual(opened().count, 1)
+    }
+
+    /// After the app's slug redirected to a new one, the page shown is the chat: a link
+    /// to it stays in place, a link to another chat opens outside.
+    func testLinksCompareWithThePageShown() async throws {
+        let (vc, opened) = try await make(slug: "old-shop", page: "https://chat.aola.ai/c/new-shop?app=1&ref=ios")
+        let main = FakeFrame(isMain: true)
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai/c/new-shop", type: .linkActivated, target: main)), .allow)
+        XCTAssertTrue(opened().isEmpty)
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai/c/other-shop", type: .linkActivated, target: main)), .cancel)
+        XCTAssertEqual(opened(), [URL(string: "https://chat.aola.ai/c/other-shop")!])
     }
 
     func testInvalidSlugLoadsNothing() {

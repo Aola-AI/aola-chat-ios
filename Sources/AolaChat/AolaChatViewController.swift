@@ -187,8 +187,13 @@ public final class AolaChatViewController: UIViewController {
     internal func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                           decisionHandler: (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
-        // Main frame and sub-frames alike: only the chat page may load.
-        if LinkPolicy.isChatPage(url) {
+        // Main frame and sub-frames alike: only the chat page may load. Never in a new
+        // window: the chat creates none, so such a link opens outside. A link to another
+        // business's chat opens outside too; the chat's own redirects (an old slug to
+        // the new one), reloads and script navigations stay in place.
+        if let slug = LinkPolicy.chatSlug(url), let target = navigationAction.targetFrame,
+           !(target.isMainFrame && navigationAction.navigationType == .linkActivated
+             && slug != LinkPolicy.chatSlug(webView.url)) {
             decisionHandler(.allow)
             return
         }
