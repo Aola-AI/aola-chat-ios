@@ -76,8 +76,34 @@ struct PageNotReady: Error, CustomStringConvertible {
     let description: String
 }
 
-/// Whether a page has passed `waitForChatPage` in this test run.
-@MainActor private var aPageWasReady = false
+/// How long `waitForChatPage` waits, from what earlier waits in the run saw.
+///
+/// The first page waits longest: on a cold simulator WebKit's processes launch
+/// slowly (on CI the first page took up to about 100 s, later ones under 15 s). Once
+/// a page has been ready, later ones are warm. Once a wait has timed out, WebKit is
+/// likely broken for the rest of the run: every later wait is short, so the run ends
+/// with each test's reason well within CI's job time limit (30 min) instead of being
+/// killed first.
+@MainActor
+final class ReadyBudget {
+    static let shared = ReadyBudget()
+
+    private let first: TimeInterval, warm: TimeInterval, afterTimeout: TimeInterval
+    private(set) var aPageWasReady = false
+    private(set) var aWaitTimedOut = false
+
+    init(first: TimeInterval = 180, warm: TimeInterval = 60, afterTimeout: TimeInterval = 20) {
+        self.first = first
+        self.warm = warm
+        self.afterTimeout = afterTimeout
+    }
+
+    var timeout: TimeInterval { aWaitTimedOut ? afterTimeout : aPageWasReady ? warm : first }
+
+    func pageWasReady() { aPageWasReady = true }
+    /// Sticks for the run, even if a later page is ready.
+    func waitTimedOut() { aWaitTimedOut = true }
+}
 
 /// Waits until the page a test loaded can act, or fails at the caller's line naming
 /// each precondition that did not hold in time, and throws:
@@ -88,26 +114,27 @@ struct PageNotReady: Error, CustomStringConvertible {
 ///   `url` already reports the requested address;
 /// - with a window given, its scene is in the foreground and active, as the action
 ///   gate requires.
-///
-/// The first page of a run waits longest: on a cold simulator WebKit's processes
-/// launch slowly (on CI the first page took up to about 100 s, later ones under 15 s).
+/// How long it waits is `ReadyBudget`'s call (the run's shared one unless given).
 ///
 /// The failure is recorded before the throw: a test that throws while a load is in
 /// flight can have its error reported as one WebKit throws inside as the page closes.
 @MainActor
 func waitForChatPage(_ webView: WKWebView, at url: URL, sceneOf window: UIWindow? = nil,
+                     budget: ReadyBudget? = nil,
                      file: StaticString = #filePath, line: UInt = #line) async throws {
-    let timeout: TimeInterval = aPageWasReady ? 60 : 180
+    let budget = budget ?? .shared
+    let shortened = budget.aWaitTimedOut
+    let timeout = budget.timeout
     let deadline = Date().addingTimeInterval(timeout)
     while true {
         var missing: [String] = []
-        if webView.isLoading || webView.url != url {
+        if webView.isLoading || !sameAddress(webView.url, url) {
             missing.append("the page did not finish loading (isLoading: \(webView.isLoading), "
                            + "url: \(webView.url?.absoluteString ?? "nil"))")
         } else {
             // Asked only once the load is over: until then the empty first document answers.
             let href = await evaluate(webView, "location.href")
-            if href != url.absoluteString { missing.append("scripts run in \(href), not in the page") }
+            if !sameAddress(URL(string: href), url) { missing.append("scripts run in \(href), not in the page") }
             let handler = await evaluate(webView, "typeof (window.webkit && window.webkit.messageHandlers.aola)")
             if handler != "object" { missing.append("the bridge handler is missing (typeof: \(handler))") }
         }
@@ -115,17 +142,34 @@ func waitForChatPage(_ webView: WKWebView, at url: URL, sceneOf window: UIWindow
             missing.append("the window's scene is \(sceneState(window.windowScene)), not foregroundActive")
         }
         if missing.isEmpty {
-            aPageWasReady = true
+            budget.pageWasReady()
             return
         }
         guard Date() < deadline else {
-            let notReady = PageNotReady(description: "page not ready after \(Int(timeout)) s: "
-                                        + missing.joined(separator: "; "))
+            budget.waitTimedOut()
+            let notReady = PageNotReady(
+                description: "page not ready after \(String(format: "%g", timeout)) s"
+                    + (shortened ? " (a short wait: an earlier page in this run was not ready in time)" : "")
+                    + ": " + missing.joined(separator: "; "))
             XCTFail(notReady.description, file: file, line: line)
             throw notReady
         }
         try await Task.sleep(nanoseconds: 20_000_000)
     }
+}
+
+/// The same address, as WebKit writes it back: scheme and host in any case, and an
+/// empty path the same as "/" (`location.href` of `https://host` is `https://host/`).
+func sameAddress(_ a: URL?, _ b: URL) -> Bool {
+    func normal(_ url: URL) -> URLComponents? {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        c.scheme = c.scheme?.lowercased()
+        c.host = c.host?.lowercased()
+        if c.path.isEmpty { c.path = "/" }
+        return c
+    }
+    guard let a, let x = normal(a), let y = normal(b) else { return false }
+    return x == y
 }
 
 /// Runs a script in the page; returns its result, or the error, as text.
