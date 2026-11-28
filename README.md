@@ -2,7 +2,7 @@
 
 Show your business's Aola chat inside your iOS app, in one line of SwiftUI or UIKit.
 
-- iOS 14 or later, Swift 5.9 or later.
+- iOS 14 or later, Swift 5.9 or later. Xcode 15 or later for the package; Xcode 16 or later to open the Example.
 - The package adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as on your website.
 - Only chat pages (`https://chat.aola.ai/c/<slug>`) load inside the chat. Every other link opens outside the app's chat.
 
@@ -63,6 +63,8 @@ A runnable version is in [`Example/`](Example).
 
 The package loads `https://chat.aola.ai/c/<slug>` and adds three parameters: `app=1` (tells the page it runs inside an app), `ref` (see below) and `lang` (the first two letters of the phone's preferred language, if any). The conversation is kept in the web view's storage on the device, so it is still there when the visitor closes the chat and opens it again.
 
+If the `slug` you give `AolaChatView` changes while it is on screen, the chat reloads for the new slug (the old chat is hidden meanwhile).
+
 An invalid slug (letters, digits and dashes only, 3 to 40 characters) loads nothing and logs one line with `os_log`; it never crashes.
 
 ## Card taps
@@ -104,7 +106,7 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 - Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view, in any frame. Links in the chat open outside it, and only `https`, `mailto` and `tel` links are allowed; everything else is dropped.
 - It never opens a second web view.
 - It adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as on your website. It ships a privacy manifest (`PrivacyInfo.xcprivacy`); see [App Privacy details](#app-privacy-details).
-- Network access is only to `chat.aola.ai`, and only while the chat is open.
+- The package itself makes no network requests; the web view only loads chat pages on `https://chat.aola.ai`.
 
 ## App Privacy details
 
