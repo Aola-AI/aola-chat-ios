@@ -108,7 +108,14 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 
 ## App Privacy details
 
-The package adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as it does on your website. In your app's App Store privacy details, list it as user content ("Other User Content") used for app functionality. The package's privacy manifest (`PrivacyInfo.xcprivacy`) declares the same.
+The package adds no tracking or analytics. The chat may ask the visitor for a name, a phone number or an email address, and sends what they type to your business's chat, as on your website. In your app's App Store privacy details, list these data types as linked to the user, not used for tracking, and collected for app functionality:
+
+- Name
+- Email Address
+- Phone Number
+- Other User Content
+
+The package's privacy manifest (`PrivacyInfo.xcprivacy`) declares the same.
 
 ## Security
 
