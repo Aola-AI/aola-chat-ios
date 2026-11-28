@@ -8,7 +8,10 @@ let package = Package(
         .library(name: "AolaChat", targets: ["AolaChat"]),
     ],
     targets: [
-        .target(name: "AolaChat"),
+        .target(
+            name: "AolaChat",
+            resources: [.copy("PrivacyInfo.xcprivacy")]
+        ),
         .testTarget(name: "AolaChatTests", dependencies: ["AolaChat"]),
     ]
 )

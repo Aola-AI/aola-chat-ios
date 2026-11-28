@@ -1,0 +1,213 @@
+import UIKit
+import WebKit
+
+/// A view controller that shows your business's chat.
+///
+/// Present it, push it, or embed it as a child. When a visitor taps an event or
+/// product card, `onCardTap` is called on the main thread.
+@MainActor
+public final class AolaChatViewController: UIViewController {
+    /// Called when the visitor taps a card in the chat.
+    ///
+    /// Return `true` if your app handled the tap, for example by opening its own
+    /// screen. Return `false`, or leave this `nil`, and the card's web page opens
+    /// outside the chat.
+    public var onCardTap: ((AolaCard) -> Bool)?
+
+    // MARK: Internal hooks (tests)
+
+    internal let webView: WKWebView
+    internal private(set) var isShowingRetry = false
+    /// Opens a URL outside the chat. Replaced in tests.
+    @available(iOSApplicationExtension, unavailable)
+    internal var openOutside: (URL) -> Void {
+        get { _openOutside ?? { UIApplication.shared.open($0) } }
+        set { _openOutside = newValue }
+    }
+    private var _openOutside: ((URL) -> Void)?
+    /// The page the bridge answers for. Replaced in tests.
+    internal var pageURL: (() -> URL?)?
+    /// Starts a load. Replaced in tests.
+    internal var performLoad: ((URLRequest) -> Void)?
+
+    private static let handlerName = "aola"
+    private let chatURL: URL?
+    private let retryButton = UIButton(type: .system)
+    private let scriptHandler: WeakScriptHandler
+    private let bridge = BridgeReceiver()
+    private var handlerInstalled = false
+
+    /// Creates a chat for the business with the given slug.
+    ///
+    /// - Parameters:
+    ///   - slug: Your business's chat name, for example `"my-shop"`.
+    ///   - ref: An optional label saying where in your app the chat was opened
+    ///     (letters, digits, `_` and `-`, up to 40 characters). Defaults to `"ios"`.
+    public init(slug: String, ref: String? = nil) {
+        chatURL = ChatAddress.url(slug: slug, ref: ref, preferredLanguages: Locale.preferredLanguages)
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = WKWebsiteDataStore.default()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        scriptHandler = WeakScriptHandler(bridge)
+        config.userContentController.add(scriptHandler, name: Self.handlerName)
+        handlerInstalled = true
+        webView = WKWebView(frame: .zero, configuration: config)
+        super.init(nibName: nil, bundle: nil)
+
+        bridge.owner = self
+        // No uiDelegate: the page can never create another web view.
+        webView.navigationDelegate = bridge
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: view.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+
+        retryButton.setImage(UIImage(systemName: "arrow.clockwise"), for: .normal)
+        retryButton.accessibilityLabel = "Retry"
+        retryButton.translatesAutoresizingMaskIntoConstraints = false
+        retryButton.isHidden = true
+        retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
+        view.addSubview(retryButton)
+        NSLayoutConstraint.activate([
+            retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            retryButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            retryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+
+        load()
+    }
+
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || isMovingFromParent {
+            webView.stopLoading()
+            if handlerInstalled {
+                webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName)
+                handlerInstalled = false
+            }
+        }
+    }
+
+    public override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if !handlerInstalled {
+            webView.configuration.userContentController.add(scriptHandler, name: Self.handlerName)
+            handlerInstalled = true
+        }
+    }
+
+    // MARK: Loading
+
+    private func load() {
+        // An invalid slug loads nothing.
+        guard let url = chatURL else { return }
+        let request = URLRequest(url: url)
+        if let performLoad = performLoad { performLoad(request) } else { webView.load(request) }
+    }
+
+    @objc internal func retryTapped() {
+        setRetry(visible: false)
+        load()
+    }
+
+    private func setRetry(visible: Bool) {
+        isShowingRetry = visible
+        retryButton.isHidden = !visible
+    }
+
+    fileprivate func loadFailed(_ error: Error) {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        // Frame-load interruptions come from our own cancelled navigations.
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }
+        setRetry(visible: true)
+    }
+
+    // MARK: Navigation
+
+    internal func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                          decisionHandler: (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        // Main frame and sub-frames alike: only the chat page may load.
+        if LinkPolicy.isChatPage(url) {
+            decisionHandler(.allow)
+            return
+        }
+        decisionHandler(.cancel)
+        // Only a tap by the visitor (or a new-window link) leaves the app.
+        if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil,
+           let url = url, let outside = LinkPolicy.outsideURL(url) {
+            open(outside)
+        }
+    }
+
+    internal func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadFailed(error)
+    }
+
+    internal func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        loadFailed(error)
+    }
+
+    internal func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        setRetry(visible: false)
+    }
+
+    // MARK: Bridge
+
+    internal func handle(body: Any, isMainFrame: Bool, originProtocol: String, originHost: String) {
+        let current = pageURL.map { $0() } ?? webView.url
+        guard BridgeGate.accepts(isMainFrame: isMainFrame, originProtocol: originProtocol,
+                                 originHost: originHost, currentURL: current),
+              let card = AolaCard.parse(body) else { return }
+        if onCardTap?(card) == true { return }
+        if let outside = LinkPolicy.outsideURL(card.url) { open(outside) }
+    }
+
+    @available(iOSApplicationExtension, unavailable)
+    private func open(_ url: URL) { openOutside(url) }
+}
+
+/// Receives WebKit callbacks without making the view controller an Objective-C
+/// delegate with public visibility, and keeps its own reference to it weak.
+private final class BridgeReceiver: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    weak var owner: AolaChatViewController?
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        guard let owner = owner else { decisionHandler(.cancel); return }
+        owner.webView(webView, decidePolicyFor: navigationAction, decisionHandler: decisionHandler)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        owner?.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        owner?.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        owner?.webView(webView, didFinish: navigation)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let frame = message.frameInfo
+        let origin = frame.securityOrigin
+        owner?.handle(body: message.body, isMainFrame: frame.isMainFrame,
+                      originProtocol: origin.protocol, originHost: origin.host)
+    }
+}

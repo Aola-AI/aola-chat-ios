@@ -1,0 +1,190 @@
+import XCTest
+import WebKit
+@testable import AolaChat
+
+// WebKit's own dealloc of these objects traps when they are built by hand,
+// so the fakes are kept alive for the whole test run.
+@MainActor private var keepAlive: [AnyObject] = []
+
+private final class FakeFrame: WKFrameInfo {
+    private let main: Bool
+    init(isMain: Bool) { main = isMain; super.init(); MainActor.assumeIsolated { keepAlive.append(self) } }
+    override var isMainFrame: Bool { main }
+}
+
+private final class FakeAction: WKNavigationAction {
+    private let req: URLRequest
+    private let type: WKNavigationType
+    private let target: WKFrameInfo?
+    init(url: String, type: WKNavigationType, target: WKFrameInfo?) {
+        req = URLRequest(url: URL(string: url)!)
+        self.type = type
+        self.target = target
+        super.init()
+        MainActor.assumeIsolated { keepAlive.append(self) }
+    }
+    override var request: URLRequest { req }
+    override var navigationType: WKNavigationType { type }
+    override var targetFrame: WKFrameInfo? { target }
+}
+
+private let chatURL = "https://chat.aola.ai/c/test-shop?app=1&ref=ios"
+
+@MainActor
+final class ChatViewControllerTests: XCTestCase {
+    private func make() -> (AolaChatViewController, () -> [URL]) {
+        let vc = AolaChatViewController(slug: "test-shop")
+        var opened: [URL] = []
+        vc.openOutside = { opened.append($0) }
+        vc.pageURL = { URL(string: chatURL) }
+        return (vc, { opened })
+    }
+
+    private func decide(_ vc: AolaChatViewController, _ a: WKNavigationAction) -> WKNavigationActionPolicy {
+        var result: WKNavigationActionPolicy?
+        vc.webView(vc.webView, decidePolicyFor: a) { result = $0 }
+        return result ?? .cancel
+    }
+
+    func testWebViewIsLockedDown() {
+        let (vc, _) = make()
+        let wv = vc.webView
+        XCTAssertFalse(wv.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+        XCTAssertTrue(wv.configuration.websiteDataStore === WKWebsiteDataStore.default())
+        XCTAssertNil(wv.uiDelegate?.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
+                                             for: FakeAction(url: "https://evil.com", type: .other, target: nil),
+                                             windowFeatures: WKWindowFeatures()))
+    }
+
+    func testNavigationPolicy() {
+        let (vc, opened) = make()
+        let main = FakeFrame(isMain: true)
+        XCTAssertEqual(decide(vc, FakeAction(url: chatURL, type: .other, target: main)), .allow)
+
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com/x", type: .linkActivated, target: main)), .cancel)
+        XCTAssertEqual(opened(), [URL(string: "https://evil.com/x")!])
+
+        XCTAssertEqual(decide(vc, FakeAction(url: "javascript:alert(1)", type: .linkActivated, target: main)), .cancel)
+        XCTAssertEqual(opened().count, 1)
+
+        // target="_blank" card link (no target frame)
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://example.com/e/1", type: .other, target: nil)), .cancel)
+        XCTAssertEqual(opened().count, 2)
+
+        // Sub-frame, not user-activated: cancelled silently.
+        let sub = FakeFrame(isMain: false)
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com", type: .other, target: sub)), .cancel)
+        XCTAssertEqual(opened().count, 2)
+        // Main frame, not user-activated, other host: cancelled silently.
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://evil.com", type: .other, target: main)), .cancel)
+        XCTAssertEqual(opened().count, 2)
+        // Sub-frame on the chat host is allowed.
+        XCTAssertEqual(decide(vc, FakeAction(url: chatURL, type: .other, target: sub)), .allow)
+        // Look-alike host.
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://chat.aola.ai.evil.com/", type: .other, target: main)), .cancel)
+    }
+
+    func testInvalidSlugLoadsNothing() {
+        let vc = AolaChatViewController(slug: "Bad!")
+        vc.loadViewIfNeeded()
+        XCTAssertNil(vc.webView.url)
+    }
+
+    func testHandlerCalledOnceOnMain() {
+        let (vc, opened) = make()
+        var calls = 0
+        vc.onCardTap = { card in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(card.itemId, "a1")
+            calls += 1
+            return true
+        }
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(opened().isEmpty)
+    }
+
+    func testFalseOpensOutside() {
+        let (vc, opened) = make()
+        vc.onCardTap = { _ in false }
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(opened(), [URL(string: "https://example.com/e/1")!])
+
+        let (vc2, opened2) = make()
+        vc2.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(opened2(), [URL(string: "https://example.com/e/1")!])
+    }
+
+    func testBridgeIgnoresWrongFrameOriginOrPage() {
+        let (vc, opened) = make()
+        var calls = 0
+        vc.onCardTap = { _ in calls += 1; return false }
+        vc.handle(body: body, isMainFrame: false, originProtocol: "https", originHost: "chat.aola.ai")
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "evil.com")
+        vc.handle(body: body, isMainFrame: true, originProtocol: "http", originHost: "chat.aola.ai")
+        vc.pageURL = { URL(string: "https://evil.com") }
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        vc.pageURL = { URL(string: chatURL) }
+        vc.handle(body: ["type": "x"], isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 0)
+        XCTAssertTrue(opened().isEmpty)
+    }
+
+    private final class Weak { weak var vc: AolaChatViewController? }
+
+    private func embedChat(in host: UIViewController, into box: Weak) {
+        let vc = AolaChatViewController(slug: "Bad!") // loads nothing: no network
+        vc.onCardTap = { _ in true }
+        box.vc = vc
+        host.addChild(vc)
+        host.view.addSubview(vc.view)
+        vc.didMove(toParent: host)
+    }
+
+    private func removeChat(from host: UIViewController, _ box: Weak) {
+        guard let vc = box.vc else { return }
+        vc.willMove(toParent: nil)
+        vc.view.removeFromSuperview()
+        vc.removeFromParent()
+    }
+
+    /// Uses child containment: in a unit-test window UIKit keeps even a plain
+    /// presented-then-dismissed controller alive, so presentation proves nothing.
+    func testDeallocatesAfterDismiss() async throws {
+        let box = Weak()
+        let host = UIViewController()
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        embedChat(in: host, into: box)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNotNil(box.vc)
+        removeChat(from: host, box)
+        for _ in 0..<60 where box.vc != nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertNil(box.vc)
+    }
+
+    func testRetryShownOnFailureAndReloads() {
+        let vc = AolaChatViewController(slug: "test-shop")
+        vc.loadViewIfNeeded()
+        XCTAssertFalse(vc.isShowingRetry)
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        XCTAssertTrue(vc.isShowingRetry)
+        var loads = 0
+        vc.performLoad = { _ in loads += 1 }
+        vc.retryTapped()
+        XCTAssertEqual(loads, 1)
+        XCTAssertFalse(vc.isShowingRetry)
+    }
+
+    func testCancelledErrorDoesNotShowRetry() {
+        let vc = AolaChatViewController(slug: "test-shop")
+        vc.loadViewIfNeeded()
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+        XCTAssertFalse(vc.isShowingRetry)
+    }
+
+    private var body: [String: String] {
+        ["type": "aola:open", "url": "https://example.com/e/1", "item_id": "a1", "kind": "event"]
+    }
+}
