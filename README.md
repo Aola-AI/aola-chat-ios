@@ -2,9 +2,9 @@
 
 Show your business's Aola chat inside your iOS app, in one line of SwiftUI or UIKit.
 
-- iOS 15 or later, Swift 5.9 or later. Xcode 15 or later for the package; Xcode 16 or later to open the Example.
+- iOS 15 or later, Swift 5.9 or later, Xcode 16 or later (the App Store requires it for uploads, and CI builds with it), also for the Example.
 - The package adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as on your website.
-- Only chat pages (`https://chat.aola.ai/c/<slug>`) load inside the chat. Every other link opens outside the app's chat.
+- Only chat pages (`https://chat.aola.ai/c/<slug>`) load inside the chat. Links open outside it: `https`, `mailto` and `tel` links in the browser, Mail or Phone, and links to another business's chat page in the browser. Links with any other scheme are dropped.
 
 ## Install
 
@@ -29,6 +29,8 @@ You need your chat's **slug**: the last part of your chat's own page link, shown
 Your chat's own page must be switched on in Aola. If it is off, the app shows nothing to chat with.
 
 ## Show the chat
+
+In the examples, replace `my-shop` with your chat's slug.
 
 SwiftUI:
 
@@ -59,6 +61,8 @@ present(chat, animated: true)
 // or push it: navigationController?.pushViewController(chat, animated: true)
 ```
 
+The visitor closes the chat the way your app shows it: a sheet (SwiftUI's `.sheet`, UIKit's default `present`) closes with a swipe down, and a pushed chat with the back button. A full-screen presentation has no way out of its own: give it your own close button.
+
 A runnable version is in [`Example/`](Example).
 
 The package loads `https://chat.aola.ai/c/<slug>` and adds three parameters: `app=1` (tells the page it runs inside an app), `ref` (see below) and `lang` (the first two letters of the phone's preferred language, if any). The conversation is kept in the web view's storage on the device, so it is still there when the visitor closes the chat and opens it again.
@@ -73,9 +77,9 @@ When a visitor taps an event or product card, the package tells your app. Open y
 
 ```swift
 AolaChatView(slug: "my-shop") { card in
-    // card.url, card.itemId, card.kind (.event or .product)
+    // card.url: the item's page on your website; card.kind: .event or .product
     guard card.url.host == "www.my-shop.example" else { return false }
-    router.open(itemId: card.itemId, kind: card.kind)
+    router.open(path: card.url.path, kind: card.kind)
     return true
 }
 ```
@@ -85,16 +89,29 @@ UIKit:
 ```swift
 chat.onCardTap = { card in
     guard card.url.host == "www.my-shop.example" else { return false }
-    router.open(itemId: card.itemId, kind: card.kind)
+    router.open(path: card.url.path, kind: card.kind)
     return true
 }
 ```
 
-The handler runs on the main thread. It runs only while the chat is on screen (in an active window, with no sheet or other screen presented over it), and at most once a second: the page can send card messages without a tap, so extra ones are dropped. The same limit applies to links that open outside the chat. Treat `card.url` as untrusted: check `card.url.host` before you open one of your own screens with it.
+Route by `card.url`, the item's page on your website: map it to your own screen the way your app already handles links to your website. It may carry extra query parameters (tracking ones, for example). `card.itemId` is Aola's short id for the item, useful in your logs; it is not your catalog's id.
+
+The handler runs on the main actor. It runs only while the chat is on screen (in an active window, with no sheet or other screen presented over it), and at most once a second: the page can send card messages without a tap, so extra ones are dropped. The same limit applies to links that open outside the chat. Treat `card.url` as untrusted: check `card.url.host` before you open one of your own screens with it.
+
+### The card message
+
+The chat page, opened with `app=1`, tells the package about a tap with a message of exactly four keys:
+
+- `type`: `"aola:open"`;
+- `url`: an absolute `https` address with a host;
+- `item_id`: 1 to 64 characters from `a-z`, `0-9`, `_` and `-`;
+- `kind`: `"event"` or `"product"`.
+
+The whole message is at most 4 KB as JSON. The package ignores any other message: a missing or extra key, another kind, a value of the wrong type. This contract is fixed for `app=1`.
 
 ## Options
 
-`ref` is a short label saying where in your app the chat was opened. It defaults to `ios`. Use 1 to 40 characters from `a-z`, `0-9`, `_` and `-`.
+`ref` is a short label saying where in your app the chat was opened. It defaults to `ios`. Use 1 to 40 characters from `a-z`, `0-9`, `_` and `-`. It is sent in the page address and kept with the conversation, so never put personal data in it: no user ids, names, email addresses or phone numbers.
 
 ```swift
 AolaChatView(slug: "my-shop", ref: "order-help")
@@ -103,7 +120,7 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 ## What the package does and does not do
 
 - It shows one chat page in a web view and passes card taps to your app.
-- Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view, in any frame. Links in the chat open outside it, and only `https`, `mailto` and `tel` links are allowed; everything else is dropped.
+- Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view, in any frame, and never in a new window. Links in the chat open outside it, and only `https`, `mailto` and `tel` links are allowed; everything else is dropped. A link to another business's chat page opens in the browser.
 - It never opens a second web view.
 - It adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as on your website. It ships a privacy manifest (`PrivacyInfo.xcprivacy`); see [App Privacy details](#app-privacy-details).
 - The package itself makes no network requests; the web view only loads chat pages on `https://chat.aola.ai`.
@@ -121,9 +138,9 @@ The package's privacy manifest (`PrivacyInfo.xcprivacy`) declares the same.
 
 ## Security
 
-- Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view. Other links open outside (https, mailto and tel only).
+- Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view. Other links open outside (https, mailto and tel only), and so do links to another business's chat page.
 - Card links are untrusted: check `card.url.host` before you open your own screen.
-- The page can't use the camera or the microphone: the package turns those requests down. WebKit has no switch for location, so there is nothing to turn down there; the chat page never asks for location.
+- The page can't use the camera, the microphone or the motion sensors: the package turns those requests down. WebKit has no switch for location, so there is nothing to turn down there; the chat page never asks for location.
 - Link previews (long press on a link) are off, so no page outside the chat is loaded in a preview.
 - The package adds no tracking or analytics and ships a privacy manifest.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).

@@ -2,16 +2,21 @@ import Foundation
 
 /// An event or product card the visitor tapped in the chat.
 ///
-/// Your app receives it so it can open the matching screen.
+/// Your app receives it so it can open the matching screen: route by `url`, after
+/// checking its host.
 public struct AolaCard: Equatable, Sendable {
-    /// The web address of the item. Always an absolute `https` URL with a host.
+    /// The item's page on your website. Always an absolute `https` URL with a host; it
+    /// may carry extra query parameters (tracking ones, for example). Treat it as
+    /// untrusted: check its host, then open your own screen for it the way your app
+    /// handles links to your website.
     public let url: URL
-    /// Your identifier for the item: 1 to 64 characters from `a-z`, `0-9`, `_` and `-`.
+    /// Aola's short id for the item, for your logs. It is not your catalog's id: to open
+    /// your own screen, use `url`. 1 to 64 characters from `a-z`, `0-9`, `_` and `-`.
     public let itemId: String
     /// Whether the card is an event or a product.
     public let kind: Kind
 
-    /// The type of item a card shows.
+    /// The type of item a card shows. The chat page sends only these two.
     public enum Kind: String, Sendable {
         case event, product
     }
