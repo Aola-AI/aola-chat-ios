@@ -30,13 +30,28 @@ private final class FakeAction: WKNavigationAction {
 
 private let chatURL = "https://chat.aola.ai/c/test-shop?app=1&ref=ios"
 
+private final class Clock { var now: TimeInterval = 1000 }
+
 @MainActor
 final class ChatViewControllerTests: XCTestCase {
-    private func make() -> (AolaChatViewController, () -> [URL]) {
+    private let clock = Clock()
+
+    /// A chat on screen in an active app, with a test clock and no network.
+    private func make(inWindow: Bool = true) -> (AolaChatViewController, () -> [URL]) {
         let vc = AolaChatViewController(slug: "test-shop")
         var opened: [URL] = []
         vc.openOutside = { opened.append($0) }
         vc.pageURL = { URL(string: chatURL) }
+        vc.performLoad = { _ in }
+        let clock = clock
+        vc.actionGate.now = { clock.now }
+        vc.actionGate.isAppActive = { true }
+        if inWindow {
+            let window = UIWindow(frame: UIScreen.main.bounds)
+            window.rootViewController = vc
+            window.makeKeyAndVisible()
+            addTeardownBlock { window.isHidden = true }
+        }
         return (vc, { opened })
     }
 
@@ -68,6 +83,7 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertEqual(opened().count, 1)
 
         // target="_blank" card link (no target frame)
+        clock.now += 1
         XCTAssertEqual(decide(vc, FakeAction(url: "https://example.com/e/1", type: .other, target: nil)), .cancel)
         XCTAssertEqual(opened().count, 2)
 
@@ -128,6 +144,48 @@ final class ChatViewControllerTests: XCTestCase {
         vc.handle(body: ["type": "x"], isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
         XCTAssertEqual(calls, 0)
         XCTAssertTrue(opened().isEmpty)
+    }
+
+    func testNothingHappensWhileAppInactive() {
+        let (vc, opened) = make()
+        vc.actionGate.isAppActive = { false }
+        var calls = 0
+        vc.onCardTap = { _ in calls += 1; return false }
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true))), .cancel)
+        XCTAssertEqual(calls, 0)
+        XCTAssertTrue(opened().isEmpty)
+    }
+
+    func testNothingHappensOutsideAWindow() {
+        let (vc, opened) = make(inWindow: false)
+        vc.loadViewIfNeeded()
+        var calls = 0
+        vc.onCardTap = { _ in calls += 1; return false }
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(decide(vc, FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true))), .cancel)
+        XCTAssertEqual(calls, 0)
+        XCTAssertTrue(opened().isEmpty)
+    }
+
+    /// Card taps and outside links share one limit: one action per second.
+    func testOneActionPerSecondAcrossCardsAndLinks() {
+        let (vc, opened) = make()
+        var calls = 0
+        vc.onCardTap = { _ in calls += 1; return true }
+        let link = { FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true)) }
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 1)
+        clock.now += 0.5
+        XCTAssertEqual(decide(vc, link()), .cancel)
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(opened().isEmpty)
+        clock.now += 0.5
+        XCTAssertEqual(decide(vc, link()), .cancel)
+        XCTAssertEqual(opened().count, 1)
+        vc.handle(body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 1)
     }
 
     private final class Weak { weak var vc: AolaChatViewController? }

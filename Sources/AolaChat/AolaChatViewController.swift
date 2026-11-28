@@ -29,6 +29,8 @@ public final class AolaChatViewController: UIViewController {
     internal var pageURL: (() -> URL?)?
     /// Starts a load. Replaced in tests.
     internal var performLoad: ((URLRequest) -> Void)?
+    /// Limits what the page can make the app do without a visitor tap.
+    internal let actionGate = ActionGate()
 
     private static let handlerName = "aola"
     private let chatURL: URL?
@@ -147,9 +149,11 @@ public final class AolaChatViewController: UIViewController {
             return
         }
         decisionHandler(.cancel)
-        // Only a tap by the visitor (or a new-window link) leaves the app.
+        // Only a link (or a new-window link) leaves the app. Script can fake the
+        // click, so the gate decides as well.
         if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil,
-           let url = url, let outside = LinkPolicy.outsideURL(url) {
+           let url = url, let outside = LinkPolicy.outsideURL(url),
+           actionGate.allowsAction(chatOnScreen: isChatOnScreen) {
             open(outside)
         }
     }
@@ -172,10 +176,15 @@ public final class AolaChatViewController: UIViewController {
         let current = pageURL.map { $0() } ?? webView.url
         guard BridgeGate.accepts(isMainFrame: isMainFrame, originProtocol: originProtocol,
                                  originHost: originHost, currentURL: current),
-              let card = AolaCard.parse(body) else { return }
+              let card = AolaCard.parse(body),
+              // A message carries no tap: the gate decides for the handler and the outside open alike.
+              actionGate.allowsAction(chatOnScreen: isChatOnScreen) else { return }
         if onCardTap?(card) == true { return }
         if let outside = LinkPolicy.outsideURL(card.url) { open(outside) }
     }
+
+    /// The chat is in a window, so the visitor can see it.
+    private var isChatOnScreen: Bool { viewIfLoaded?.window != nil }
 
     @available(iOSApplicationExtension, unavailable)
     private func open(_ url: URL) { openOutside(url) }
