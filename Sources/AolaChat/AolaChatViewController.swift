@@ -297,7 +297,6 @@ private final class PageUIDelegate: NSObject, WKUIDelegate {
         nil
     }
 
-    @available(iOS 15.0, *)
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
@@ -305,7 +304,6 @@ private final class PageUIDelegate: NSObject, WKUIDelegate {
     }
 
     /// Motion and orientation sensors: the chat has no use for them.
-    @available(iOS 15.0, *)
     func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo,
                  decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {

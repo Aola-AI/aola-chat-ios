@@ -2,7 +2,7 @@
 
 Show your business's Aola chat inside your iOS app, in one line of SwiftUI or UIKit.
 
-- iOS 14 or later, Swift 5.9 or later. Xcode 15 or later for the package; Xcode 16 or later to open the Example.
+- iOS 15 or later, Swift 5.9 or later. Xcode 15 or later for the package; Xcode 16 or later to open the Example.
 - The package adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as on your website.
 - Only chat pages (`https://chat.aola.ai/c/<slug>`) load inside the chat. Every other link opens outside the app's chat.
 

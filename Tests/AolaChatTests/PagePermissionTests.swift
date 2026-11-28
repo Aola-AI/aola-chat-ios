@@ -11,13 +11,11 @@ private final class FrameCatcher: NSObject, WKScriptMessageHandler {
     }
 }
 
-@available(iOS 15.0, *)
 @MainActor private final class DecisionBox { var value: WKPermissionDecision? }
 
 /// What the page may ask of the app: real WebKit, offline.
 @MainActor
 final class PagePermissionTests: XCTestCase {
-    @available(iOS 15.0, *)
     func testCameraAndMicrophoneDenied() async throws {
         let page = OfflinePage(cardResult: nil)
         defer { page.close() }
@@ -39,7 +37,6 @@ final class PagePermissionTests: XCTestCase {
     }
 
     /// Device motion and orientation sensors: turned down, like camera and microphone.
-    @available(iOS 15.0, *)
     func testDeviceMotionAndOrientationDenied() async throws {
         let page = OfflinePage(cardResult: nil)
         defer { page.close() }
