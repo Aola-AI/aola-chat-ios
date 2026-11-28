@@ -31,4 +31,23 @@ final class CardMessageTests: XCTestCase {
         ]
         for b in bad { XCTAssertNil(AolaCard.parse(b), "\(b)") }
     }
+
+    func testUserInfoAndOddCharactersRejected() {
+        for u in ["https://a@b.ge", "https://a:b@c.ge", "https://shop.ge@evil.com", "https://x.ge\\@evil.com",
+                  "https://x.ge/a\nb", "https://x.ge/a\u{0}b"] {
+            XCTAssertNil(AolaCard.parse(["type": "aola:open", "url": u, "item_id": "a", "kind": "event"]), u)
+        }
+    }
+
+    func testHugeOrNestedBodiesRejected() {
+        let huge = String(repeating: "a", count: 3_000_000)
+        XCTAssertNil(AolaCard.parse(["type": "aola:open", "url": "https://x.ge", "item_id": "a", "kind": "event", "pad": huge]))
+        XCTAssertNil(AolaCard.parse(["type": "aola:open", "url": "https://x.ge/" + huge, "item_id": "a", "kind": "event"]))
+        var nested: Any = ["x"]
+        for _ in 0..<5000 { nested = [nested] }
+        XCTAssertNil(AolaCard.parse(["type": "aola:open", "url": "https://x.ge", "item_id": "a", "kind": "event", "n": nested]))
+        var many: [String: Any] = ["type": "aola:open", "url": "https://x.ge", "item_id": "a", "kind": "event"]
+        for i in 0..<20 { many["k\(i)"] = "v" }
+        XCTAssertNil(AolaCard.parse(many))
+    }
 }
