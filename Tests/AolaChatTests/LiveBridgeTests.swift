@@ -1,3 +1,8 @@
+// Live test against the real chat page. It skips unless AOLA_TEST_SLUG is set.
+// xcodebuild forwards only TEST_RUNNER_-prefixed variables into the simulator
+// test process (prefix stripped), so run it as:
+//   TEST_RUNNER_AOLA_TEST_SLUG=<slug> xcodebuild test -scheme AolaChat \
+//     -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:AolaChatTests/LiveBridgeTests
 import XCTest
 import WebKit
 @testable import AolaChat

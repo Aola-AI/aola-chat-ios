@@ -164,21 +164,50 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertNil(box.vc)
     }
 
+    private func retryButton(in vc: AolaChatViewController) -> UIButton? {
+        func find(_ v: UIView) -> UIButton? {
+            if let b = v as? UIButton, b.accessibilityLabel == "Retry" { return b }
+            for sub in v.subviews { if let b = find(sub) { return b } }
+            return nil
+        }
+        return find(vc.view)
+    }
+
+    /// Fires the button's registered touch-up-inside actions (as UIKit would on a tap).
+    /// `sendActions(for:)` does not deliver on a button outside a real touch in this runtime.
+    private func tap(_ button: UIButton) {
+        for target in button.allTargets {
+            for name in button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
+                _ = (target as AnyObject).perform(Selector(name))
+            }
+        }
+    }
+
     func testRetryShownOnFailureAndReloads() {
         let vc = AolaChatViewController(slug: "test-shop")
-        vc.loadViewIfNeeded()
-        XCTAssertFalse(vc.isShowingRetry)
-        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
-        XCTAssertTrue(vc.isShowingRetry)
         var loads = 0
-        vc.performLoad = { _ in loads += 1 }
-        vc.retryTapped()
+        vc.performLoad = { _ in loads += 1 } // no network
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = vc
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        vc.loadViewIfNeeded()
         XCTAssertEqual(loads, 1)
         XCTAssertFalse(vc.isShowingRetry)
+        guard let button = retryButton(in: vc) else { return XCTFail("no retry button") }
+        XCTAssertTrue(button.isHidden)
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        XCTAssertTrue(vc.isShowingRetry)
+        XCTAssertFalse(button.isHidden)
+        tap(button)
+        XCTAssertEqual(loads, 2)
+        XCTAssertFalse(vc.isShowingRetry)
+        XCTAssertTrue(button.isHidden)
     }
 
     func testCancelledErrorDoesNotShowRetry() {
         let vc = AolaChatViewController(slug: "test-shop")
+        vc.performLoad = { _ in } // no network
         vc.loadViewIfNeeded()
         vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
         XCTAssertFalse(vc.isShowingRetry)
