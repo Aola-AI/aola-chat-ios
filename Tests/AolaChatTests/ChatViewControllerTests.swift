@@ -70,11 +70,7 @@ final class ChatViewControllerTests: XCTestCase {
     }
 
     private func waitForPage(_ vc: AolaChatViewController, at page: String = chatURL) async throws {
-        let deadline = Date().addingTimeInterval(10)
-        while (vc.webView.isLoading || vc.webView.url == nil) && Date() < deadline {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        XCTAssertEqual(vc.webView.url, URL(string: page), "offline page did not load")
+        try await waitForChatPage(vc.webView, at: XCTUnwrap(URL(string: page)))
     }
 
     /// A real navigation object that is not ours, from another web view.

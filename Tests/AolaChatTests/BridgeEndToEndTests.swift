@@ -16,7 +16,7 @@ final class BridgeEndToEndTests: XCTestCase {
         XCTAssertEqual(type, "object")
         await page.js(post)
         try await page.waitUntil(3) { !page.cards.isEmpty }
-        XCTAssertEqual(page.cards.count, 1)
+        XCTAssertEqual(page.cards.count, 1, page.deliveryReport)
         XCTAssertEqual(page.cards.first?.card.itemId, "a1b2c3d4")
         XCTAssertEqual(page.cards.first?.card.url.absoluteString, "https://example.com/e/1")
     }
@@ -32,7 +32,7 @@ final class BridgeEndToEndTests: XCTestCase {
         await page.js(post)
         try await page.waitUntil(3) { !threads.isEmpty }
         await page.drain()
-        XCTAssertEqual(threads, [true])
+        XCTAssertEqual(threads, [true], page.deliveryReport)
     }
 
     func testSubframeMessageIgnored() async throws {
@@ -53,7 +53,7 @@ final class BridgeEndToEndTests: XCTestCase {
         // Sanity: the main frame still works in the same page.
         await page.js(post)
         try await page.waitUntil(3) { !page.cards.isEmpty }
-        XCTAssertEqual(page.cards.count, 1)
+        XCTAssertEqual(page.cards.count, 1, page.deliveryReport)
     }
 
     func testNoMessagesAfterRemoval() async throws {

@@ -29,6 +29,10 @@ public final class AolaChatViewController: UIViewController {
     internal var performLoad: ((URLRequest) -> WKNavigation?)?
     /// Limits what the page can make the app do without a visitor tap.
     internal let actionGate = ActionGate()
+    /// The page's messages that did not act, by the check that stopped them, so a
+    /// test can say why a card did not arrive.
+    internal struct DroppedMessages { var refused = 0, unreadable = 0, gated = 0 }
+    internal private(set) var droppedMessages = DroppedMessages()
 
     private static let handlerName = "aola"
     /// The chat shown now, as given by the app.
@@ -243,10 +247,19 @@ public final class AolaChatViewController: UIViewController {
 
     internal func handle(body: Any, isMainFrame: Bool, originProtocol: String, originHost: String) {
         guard BridgeGate.accepts(isMainFrame: isMainFrame, originProtocol: originProtocol,
-                                 originHost: originHost, currentURL: webView.url),
-              let card = AolaCard.parse(body),
-              // A message carries no tap: the gate decides for the handler and the outside open alike.
-              actionGate.allowsAction(chatOnScreen: isChatOnScreen) else { return }
+                                 originHost: originHost, currentURL: webView.url) else {
+            droppedMessages.refused += 1
+            return
+        }
+        guard let card = AolaCard.parse(body) else {
+            droppedMessages.unreadable += 1
+            return
+        }
+        // A message carries no tap: the gate decides for the handler and the outside open alike.
+        guard actionGate.allowsAction(chatOnScreen: isChatOnScreen) else {
+            droppedMessages.gated += 1
+            return
+        }
         if onCardTap?(card) == true { return }
         if let outside = LinkPolicy.outsideURL(card.url) { open(outside) }
     }

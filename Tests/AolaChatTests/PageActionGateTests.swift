@@ -14,7 +14,7 @@ final class PageActionGateTests: XCTestCase {
         try await page.load("<p>hi</p>")
         await page.js("for (let i = 0; i < 2000; i++) webkit.messageHandlers.aola.postMessage(\(card)); 1")
         await page.drain()
-        XCTAssertGreaterThanOrEqual(page.cards.count, 1)
+        XCTAssertGreaterThanOrEqual(page.cards.count, 1, page.deliveryReport)
         XCTAssertAtMostOncePerSecond(page.cards.map(\.at))
         XCTAssertTrue(page.opened.isEmpty)
     }
@@ -25,7 +25,7 @@ final class PageActionGateTests: XCTestCase {
         try await page.load("<p>hi</p>")
         await page.js("for (let i = 0; i < 300; i++) webkit.messageHandlers.aola.postMessage(\(card)); 1")
         await page.drain()
-        XCTAssertGreaterThanOrEqual(page.opened.count, 1)
+        XCTAssertGreaterThanOrEqual(page.opened.count, 1, page.deliveryReport)
         XCTAssertAtMostOncePerSecond(page.opened.map(\.at))
     }
 
@@ -113,6 +113,7 @@ final class PageActionGateTests: XCTestCase {
         await page.js(script)
         // The click and the messages share one limit: at least one of them acts.
         try await page.waitUntil(3) { !page.cards.isEmpty || !page.opened.isEmpty }
-        XCTAssertGreaterThanOrEqual(page.cards.count + page.opened.count, 1, "back on screen the page can act again")
+        XCTAssertGreaterThanOrEqual(page.cards.count + page.opened.count, 1,
+                                    "back on screen the page can act again; \(page.deliveryReport)")
     }
 }
