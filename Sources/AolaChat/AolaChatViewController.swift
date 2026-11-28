@@ -4,7 +4,7 @@ import WebKit
 /// A view controller that shows your business's chat.
 ///
 /// Present it, push it, or embed it as a child. When a visitor taps an event or
-/// product card, `onCardTap` is called on the main thread.
+/// product card, `onCardTap` is called on the main actor.
 @MainActor
 @available(iOSApplicationExtension, unavailable)
 public final class AolaChatViewController: UIViewController {
@@ -12,8 +12,8 @@ public final class AolaChatViewController: UIViewController {
     ///
     /// Return `true` if your app handled the tap, for example by opening its own
     /// screen. Return `false`, or leave this `nil`, and the card's web page opens
-    /// outside the chat.
-    public var onCardTap: ((AolaCard) -> Bool)?
+    /// outside the chat. It runs on the main actor.
+    public var onCardTap: (@MainActor (AolaCard) -> Bool)?
 
     // MARK: Internal hooks (tests)
 

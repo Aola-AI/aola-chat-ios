@@ -263,6 +263,16 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertTrue(opened().isEmpty)
     }
 
+    /// The handler's type says it runs on the main actor, for the controller and the
+    /// SwiftUI view alike.
+    func testCardHandlerTypeIsMainActor() {
+        let handler: @MainActor (AolaCard) -> Bool = { _ in true }
+        let vc = AolaChatViewController(slug: "Bad!")
+        vc.onCardTap = handler
+        _ = AolaChatView(slug: "Bad!", onCardTap: handler)
+        XCTAssertTrue(type(of: vc.onCardTap) == (@MainActor (AolaCard) -> Bool)?.self, "\(type(of: vc.onCardTap))")
+    }
+
     func testFalseOpensOutside() async throws {
         let (vc, opened) = try await make()
         vc.onCardTap = { _ in false }
