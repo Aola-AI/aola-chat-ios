@@ -44,6 +44,9 @@ public final class AolaChatViewController: UIViewController {
     private var isLoadPending = false
     /// The navigation `load()` started; only its commit unhides the page.
     private var pendingNavigation: WKNavigation?
+    /// The chat left the screen before its page finished, and the load was stopped:
+    /// shown again, it loads again instead of staying blank.
+    private var needsLoadWhenShown = false
 
     /// Creates a chat for the business with the given slug.
     ///
@@ -106,6 +109,8 @@ public final class AolaChatViewController: UIViewController {
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || isMovingFromParent {
+            // A page that is still loading, or never showed, is cut off here.
+            if webView.isLoading || isLoadPending { needsLoadWhenShown = true }
             webView.stopLoading()
             if handlerInstalled {
                 webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName)
@@ -120,11 +125,16 @@ public final class AolaChatViewController: UIViewController {
             webView.configuration.userContentController.add(scriptHandler, name: Self.handlerName)
             handlerInstalled = true
         }
+        if needsLoadWhenShown {
+            setRetry(visible: false)
+            load()
+        }
     }
 
     // MARK: Loading
 
     private func load() {
+        needsLoadWhenShown = false
         // An invalid slug loads nothing.
         guard let url = chatURL else { return }
         isLoadPending = true

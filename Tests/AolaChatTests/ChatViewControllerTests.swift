@@ -411,6 +411,95 @@ final class ChatViewControllerTests: XCTestCase {
         XCTAssertNil(box.vc)
     }
 
+    // MARK: Shown again (a kept controller, pushed again after a pop)
+
+    private func show(_ vc: AolaChatViewController, in host: UIViewController) {
+        host.addChild(vc)
+        host.view.addSubview(vc.view)
+        vc.view.frame = host.view.bounds
+        vc.didMove(toParent: host)
+    }
+
+    private func leave(_ vc: AolaChatViewController) {
+        vc.willMove(toParent: nil)
+        vc.view.removeFromSuperview()
+        vc.removeFromParent()
+    }
+
+    private func bodyText(_ vc: AolaChatViewController) async -> String {
+        await withCheckedContinuation { c in
+            vc.webView.evaluateJavaScript("document.body ? document.body.innerText : ''") { r, _ in
+                c.resume(returning: r as? String ?? "")
+            }
+        }
+    }
+
+    /// A chat kept by the app, with an offline page and a load counter.
+    private func keptChat() -> (AolaChatViewController, UIViewController, () -> Int) {
+        let host = UIViewController()
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        addTeardownBlock { window.isHidden = true }
+        let vc = AolaChatViewController(slug: "test-shop")
+        var loads = 0
+        vc.performLoad = { [unowned vc] _ in
+            loads += 1
+            return vc.webView.loadHTMLString("<html><body>hi</body></html>", baseURL: URL(string: chatURL))
+        }
+        return (vc, host, { loads })
+    }
+
+    /// The visitor leaves while the page is still loading, and comes back to the
+    /// same controller: the stopped load starts again, the chat is not left blank.
+    func testShownAgainAfterLeavingMidLoadLoadsTheChatAgain() async throws {
+        let (vc, host, loads) = keptChat()
+        show(vc, in: host)
+        XCTAssertEqual(loads(), 1)
+        XCTAssertTrue(vc.webView.isLoading, "test setup: the first load is in flight")
+        leave(vc) // in the same turn: the load is stopped
+        show(vc, in: host)
+        try await waitForPage(vc)
+        XCTAssertEqual(loads(), 2)
+        let text = await bodyText(vc)
+        XCTAssertEqual(text, "hi", "the chat stays blank")
+        XCTAssertFalse(vc.webView.isHidden)
+        XCTAssertFalse(vc.isShowingRetry)
+    }
+
+    /// A page that failed to load (no network) tries again when the chat comes back.
+    func testShownAgainAfterAFailedLoadTriesAgain() {
+        let host = UIViewController()
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let vc = AolaChatViewController(slug: "test-shop")
+        var loads = 0
+        vc.performLoad = { _ in loads += 1; return nil } // no network
+        show(vc, in: host)
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        XCTAssertTrue(vc.isShowingRetry)
+        leave(vc)
+        show(vc, in: host)
+        XCTAssertEqual(loads, 2)
+        XCTAssertFalse(vc.isShowingRetry)
+    }
+
+    /// A chat that finished loading is not loaded again when it comes back.
+    func testShownAgainAfterTheChatLoadedDoesNotLoadAgain() async throws {
+        let (vc, host, loads) = keptChat()
+        show(vc, in: host)
+        try await waitForPage(vc)
+        leave(vc)
+        show(vc, in: host)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(loads(), 1)
+        XCTAssertFalse(vc.webView.isLoading)
+        let text = await bodyText(vc)
+        XCTAssertEqual(text, "hi")
+    }
+
     private func retryButton(in vc: AolaChatViewController) -> UIButton? {
         func find(_ v: UIView) -> UIButton? {
             if let b = v as? UIButton, b.accessibilityLabel == "Retry" { return b }
