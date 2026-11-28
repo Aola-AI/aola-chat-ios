@@ -1,0 +1,149 @@
+# AolaChat for iOS
+
+Show your business's Aola chat inside your iOS app, in one line of SwiftUI or UIKit.
+
+- iOS 14 or later, Swift 5.9 or later.
+- No tracking, no analytics, nothing collected by the package.
+- Only `https://chat.aola.ai` loads inside the chat. Every other link opens outside the app's chat.
+
+## Install
+
+In Xcode: **File → Add Package Dependencies…**, enter
+
+```
+https://github.com/Aola-AI/aola-chat-ios
+```
+
+and choose **Up to Next Major Version** from `1.0.0`. This is the only official source of the package.
+
+Or in `Package.swift`:
+
+```swift
+.package(url: "https://github.com/Aola-AI/aola-chat-ios", from: "1.0.0")
+```
+
+## Before you start
+
+You need your chat's **slug**: the last part of your chat's own page link, shown in Aola under **Web chat → Install**. For a link like `https://chat.aola.ai/c/my-shop`, the slug is `my-shop`.
+
+Your chat's own page must be switched on in Aola. If it is off, the app shows nothing to chat with.
+
+## Show the chat
+
+SwiftUI:
+
+```swift
+import SwiftUI
+import AolaChat
+
+struct HomeView: View {
+    @State private var showChat = false
+
+    var body: some View {
+        Button("Chat with us") { showChat = true }
+            .sheet(isPresented: $showChat) {
+                AolaChatView(slug: "my-shop")
+            }
+    }
+}
+```
+
+UIKit:
+
+```swift
+import UIKit
+import AolaChat
+
+let chat = AolaChatViewController(slug: "my-shop")
+present(chat, animated: true)
+// or push it: navigationController?.pushViewController(chat, animated: true)
+```
+
+A runnable version is in [`Example/`](Example).
+
+The package loads `https://chat.aola.ai/c/<slug>` and adds three parameters: `app=1` (tells the page it runs inside an app), `ref` (see below) and `lang` (the first two letters of the phone's preferred language, if any). The conversation is kept in the web view's storage on the device, so it is still there when the visitor closes the chat and opens it again.
+
+An invalid slug (letters, digits and dashes only, 3 to 40 characters) loads nothing and logs one line with `os_log`; it never crashes.
+
+## Card taps
+
+When a visitor taps an event or product card, the package tells your app. Open your own screen for it and return `true`. Return `false` (or set no handler) and the card's link opens in the browser.
+
+```swift
+AolaChatView(slug: "my-shop") { card in
+    // card.url, card.itemId, card.kind (.event or .product)
+    guard card.url.host == "www.my-shop.example" else { return false }
+    router.open(itemId: card.itemId, kind: card.kind)
+    return true
+}
+```
+
+UIKit:
+
+```swift
+chat.onCardTap = { card in
+    guard card.url.host == "www.my-shop.example" else { return false }
+    router.open(itemId: card.itemId, kind: card.kind)
+    return true
+}
+```
+
+The handler runs on the main thread, once per tap. Treat `card.url` as untrusted: check `card.url.host` before you open one of your own screens with it.
+
+## Options
+
+`ref` is a short label saying where in your app the chat was opened. It defaults to `ios`. Use 1 to 40 characters from `a-z`, `0-9`, `_` and `-`.
+
+```swift
+AolaChatView(slug: "my-shop", ref: "order-help")
+```
+
+## What the package does and does not do
+
+- It shows one chat page in a web view and passes card taps to your app.
+- Only `https://chat.aola.ai` loads in the web view. Links in the chat open outside it, and only `https`, `mailto` and `tel` links are allowed; everything else is dropped.
+- It never opens a second web view.
+- It has no tracking and collects nothing. It ships a privacy manifest (`PrivacyInfo.xcprivacy`).
+- Network access is only to `chat.aola.ai`, and only while the chat is open.
+
+## Security
+
+- Only `https://chat.aola.ai` loads in the web view. Other links open outside (https, mailto and tel only).
+- Card links are untrusted: check `card.url.host` before you open your own screen.
+- The package collects nothing and ships a privacy manifest.
+- Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+- `https://github.com/Aola-AI/aola-chat-ios` is the only official source of this package.
+
+## Test on a real iPhone
+
+Web views behave differently on simulators and real phones, especially with links that try to open a new window. Before you ship, on a real iPhone:
+
+- [ ] Open the chat in your app and ask the bot for an event or a product.
+- [ ] Tap a card. Your own screen opens, or the browser opens if the link is not one of yours.
+- [ ] Tap a link in a bot reply, and "Powered by Aola". Each opens outside the chat, and the chat stays where it was.
+- [ ] Tap a `mailto:` or `tel:` link, if the bot shows one. Mail or Phone opens.
+- [ ] Close the chat screen and open it again. The conversation is still there.
+- [ ] On a phone with no mail app, tap a `mailto:` link. The app does not crash.
+- [ ] Turn the network off, open the chat: a retry button shows. Turn it on and tap retry: the chat appears.
+
+## Live test (for contributors)
+
+The unit tests run offline. One extra test talks to a real chat page and is skipped unless you give it a slug. Pass it with the `TEST_RUNNER_` prefix so it reaches the simulator:
+
+```sh
+TEST_RUNNER_AOLA_TEST_SLUG=<slug> xcodebuild test -scheme AolaChat \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -only-testing:AolaChatTests/LiveBridgeTests
+```
+
+The full suite with strict flags, as CI runs it:
+
+```sh
+xcodebuild test -scheme AolaChat \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  OTHER_SWIFT_FLAGS='-strict-concurrency=complete -warnings-as-errors'
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
