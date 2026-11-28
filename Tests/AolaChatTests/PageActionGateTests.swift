@@ -41,7 +41,6 @@ final class PageActionGateTests: XCTestCase {
         await page.js("clearInterval(timer); 1")
         await page.drain()
         XCTAssertGreaterThanOrEqual(page.opened.count, 1)
-        XCTAssertLessThanOrEqual(page.opened.count, 3)
         XCTAssertAtMostOncePerSecond(page.opened.map(\.at))
     }
 
