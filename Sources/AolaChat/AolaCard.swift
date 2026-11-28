@@ -25,14 +25,26 @@ public struct AolaCard: Equatable, Sendable {
     private static let maxBytes = 4096
     private static let maxKeys = 8
     private static let maxItemIdBytes = 64
+    /// The only keys a card message has, and the most UTF-16 units each value may have.
+    private static let fields: [(key: String, maxLength: Int)] = [
+        ("type", 32), ("url", 4096), ("item_id", 64), ("kind", 16),
+    ]
 
     /// Validates a message body from the page. Returns nil for anything unexpected.
     internal static func parse(_ body: Any) -> AolaCard? {
-        // Cheap structural checks first: the body is hostile and may be huge.
-        guard let dict = body as? [String: Any],
-              dict.count <= maxKeys,
-              let strings = dict as? [String: String],
-              strings["type"] == "aola:open",
+        // The body is hostile and may be huge. Look at it as Foundation objects
+        // first: casts to NSDictionary and NSString copy nothing, and `length` reads
+        // no characters. Nothing is bridged to Swift until every part is known small.
+        guard let dict = body as? NSDictionary, dict.count <= maxKeys,
+              // Exactly the four keys: any other key fails without being read.
+              dict.count == fields.count
+        else { return nil }
+        var strings: [String: String] = [:]
+        for (key, maxLength) in fields {
+            guard let value = dict[key] as? NSString, value.length <= maxLength else { return nil }
+            strings[key] = value as String
+        }
+        guard strings["type"] == "aola:open",
               let urlString = strings["url"], urlString.utf8.count <= maxBytes,
               let itemId = strings["item_id"], itemId.utf8.count <= maxItemIdBytes,
               let kindString = strings["kind"],
