@@ -77,4 +77,10 @@ final class LinkPolicyTests: XCTestCase {
             XCTAssertNil(LinkPolicy.outsideURL(URL(string: u)!), u)
         }
     }
+
+    func testChatPageWithATokenFragmentIsStillTheChat() {
+        let url = URL(string: "https://chat.aola.ai/c/test-shop?app=1&ref=ios#id=aaaa.bbbb.cccc")
+        XCTAssertEqual(LinkPolicy.chatSlug(url), "test-shop")
+        XCTAssertTrue(BridgeGate.accepts(isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai", currentURL: url))
+    }
 }

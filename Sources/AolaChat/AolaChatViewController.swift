@@ -61,7 +61,7 @@ public final class AolaChatViewController: UIViewController {
     public init(slug: String, ref: String? = nil) {
         self.slug = slug
         self.ref = ref
-        chatURL = ChatAddress.url(slug: slug, ref: ref, preferredLanguages: Locale.preferredLanguages)
+        chatURL = ChatAddress.url(slug: slug, ref: ref, userToken: nil, preferredLanguages: Locale.preferredLanguages)
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore.default()
@@ -152,7 +152,7 @@ public final class AolaChatViewController: UIViewController {
     internal func reload(slug: String, ref: String?) {
         self.slug = slug
         self.ref = ref
-        chatURL = ChatAddress.url(slug: slug, ref: ref, preferredLanguages: Locale.preferredLanguages)
+        chatURL = ChatAddress.url(slug: slug, ref: ref, userToken: nil, preferredLanguages: Locale.preferredLanguages)
         // Not on screen yet: viewDidLoad loads the new address.
         guard isViewLoaded else { return }
         setRetry(visible: false)

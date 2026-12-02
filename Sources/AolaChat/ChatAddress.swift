@@ -7,15 +7,21 @@ enum ChatAddress {
     /// A chat's slug, without anchors: 3 to 40 of `a-z`, `0-9` and `-`, not starting or ending with `-`.
     static let slugPattern = "[a-z0-9][a-z0-9-]{1,38}[a-z0-9]"
 
+    /// A signed-in customer's token (a JWT) may be at most this many UTF-8 bytes.
+    static let maxTokenBytes = 4096
+    /// Three dot-separated base64url parts. `\A` and `\z`: a trailing newline must not pass.
+    private static let tokenPattern = "\\A[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\z"
+
     private static let log = Logger(subsystem: "ai.aola.chat", category: "AolaChat")
 
     private static func matches(_ value: String, _ pattern: String) -> Bool {
         value.range(of: pattern, options: .regularExpression) != nil
     }
 
-    /// Builds `https://chat.aola.ai/c/<slug>?app=1&ref=<ref>&lang=<xx>`.
+    /// Builds `https://chat.aola.ai/c/<slug>?app=1&ref=<ref>&lang=<xx>[#id=<token>]`.
     /// Returns nil (and logs once, without the slug) when the slug is invalid.
-    static func url(slug: String, ref: String?, preferredLanguages: [String]) -> URL? {
+    /// A non-empty `userToken` that is not a JWT, or is over 4096 bytes, is left out and logged once (never its value).
+    static func url(slug: String, ref: String?, userToken: String?, preferredLanguages: [String]) -> URL? {
         guard matches(slug, "^" + slugPattern + "$") else {
             log.error("AolaChat: invalid slug")
             return nil
@@ -37,6 +43,13 @@ enum ChatAddress {
         components.host = host
         components.path = "/c/" + slug
         components.queryItems = items
+        if let token = userToken, !token.isEmpty {
+            if token.utf8.count <= maxTokenBytes && matches(token, tokenPattern) {
+                components.percentEncodedFragment = "id=" + token
+            } else {
+                log.error("AolaChat: userToken ignored (not a JWT, or over 4096 bytes)")
+            }
+        }
         return components.url
     }
 }
