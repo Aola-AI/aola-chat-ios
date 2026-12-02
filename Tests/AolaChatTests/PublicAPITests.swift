@@ -14,5 +14,6 @@ final class PublicAPITests: XCTestCase {
         _ = AolaChatViewController(slug: "my-shop")
         _ = AolaChatViewController(slug: "my-shop", ref: "help")
         _ = AolaChatViewController(slug: "my-shop", ref: nil, userToken: "aaaa.bbbb.cccc")
+        let _: @MainActor () async -> Void = AolaChat.signOut
     }
 }

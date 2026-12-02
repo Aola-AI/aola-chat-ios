@@ -74,6 +74,7 @@ public final class AolaChatViewController: UIViewController {
 
         bridge.owner = self
         wire(webView)
+        AolaChat.register(self)
     }
 
     /// Every chat web view is built here, so each has the same lockdown.
@@ -207,6 +208,26 @@ public final class AolaChatViewController: UIViewController {
         isLoadPending = false
         pendingNavigation = nil
         load()
+    }
+
+    // MARK: Sign-out
+
+    /// Forgets the token and drops the page, so nothing of the customer runs while their
+    /// data is removed. Nothing loads until `endSignOut()`.
+    internal func beginSignOut() {
+        userToken = nil
+        chatURL = ChatAddress.url(slug: slug, ref: ref, userToken: nil, preferredLanguages: Locale.preferredLanguages)
+        // Not loaded yet: viewDidLoad loads the guest address.
+        guard isViewLoaded else { return }
+        setRetry(visible: false)
+        needsLoadWhenShown = false
+        replaceWebView()
+    }
+
+    /// Loads the chat as a guest: now if it is in a window, otherwise when it is shown again.
+    internal func endSignOut() {
+        guard isViewLoaded else { return }
+        if view.window != nil { load() } else { needsLoadWhenShown = true }
     }
 
     @objc internal func retryTapped() {
