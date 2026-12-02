@@ -113,7 +113,7 @@ The whole message is at most 4 KB as JSON. The package ignores any other message
 
 ## Signed-in customers
 
-If your app has its own sign-in, the chat can open as that customer. The bot then knows their name, phone and email, and never asks for them.
+If your app has its own sign-in, the chat can open as that customer. The bot then knows the details your token carries (name, phone, email), and never asks for them.
 
 Upgrading from 1.0.0: if your code writes the module name before a type (`AolaChat.AolaChatView`), drop the `AolaChat.` prefix; `AolaChat` is now the sign-out type.
 
@@ -179,11 +179,13 @@ await AolaChat.signOut()
 
 `signOut()` runs on the main actor. From sync code, use `Task { await AolaChat.signOut() }`. It drops any open chat's page, removes the website data of aola.ai sites (chat.aola.ai included, because WebKit groups the record by aola.ai) from the app's web storage, and reloads open chats as guests. The data of other websites in your app's web views is kept. No chat starts loading until the removal has finished.
 
+`signOut()` only drops the chats this package shows. If your app also shows the Aola chat or website widget in its own web views, close those before you sign out.
+
 Details:
 
 - The token travels after `#` in the address (`#id=<token>`). The part after `#` is never sent to a server. The package never logs the token.
-- If `userToken` changes while the chat is on screen, the chat reloads.
-- A token that is not JWT-shaped (three base64url parts) or is over 4096 bytes is ignored. The chat opens as a guest, and the package logs one `os_log` line without the token.
+- If the `userToken` you give `AolaChatView` changes while it is on screen, the chat reloads. With UIKit, the token is set when you create the controller: present a new `AolaChatViewController`.
+- A token that is not JWT-shaped (three base64url parts) or is over 4096 bytes is ignored. The chat opens without sign-in (the device's existing chat, if any), and the package logs one `os_log` line without the token.
 - If Aola refuses a token (expired, wrong secret, sign-in turned off), the chat stays as it was.
 - A signed-in session lasts 24 hours on Aola's side. Each open with a fresh token renews it.
 - Never put the token or user data in `ref`, and never log the token yourself.
@@ -200,7 +202,7 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 
 - It shows one chat page in a web view and passes card taps to your app.
 - Only chat pages (`https://chat.aola.ai/c/<slug>`) load in the web view, in any frame, and never in a new window. Links in the chat open outside it, and only `https`, `mailto` and `tel` links are allowed; everything else is dropped. A link to another business's chat page opens in the browser.
-- It never opens a second web view.
+- It never opens a new window, and shows one chat web view at a time.
 - It adds no tracking or analytics. What a visitor types in the chat goes to your business's chat, as on your website. It ships a privacy manifest (`PrivacyInfo.xcprivacy`); see [App Privacy details](#app-privacy-details).
 - The package itself makes no network requests; the web view only loads chat pages on `https://chat.aola.ai`.
 
@@ -236,7 +238,7 @@ Web views behave differently on simulators and real phones, especially with link
 - [ ] Tap a `mailto:` or `tel:` link, if the bot shows one. Mail or Phone opens.
 - [ ] Close the chat screen and open it again. The conversation is still there.
 - [ ] On a phone with no mail app, tap a `mailto:` link. The app does not crash.
-- [ ] Open the chat signed in: the bot never asks for your name, phone or email.
+- [ ] Open the chat signed in: the bot never asks for the name, phone or email your token carries.
 - [ ] Sign out, then open the chat: it is empty.
 - [ ] Turn the network off, open the chat: a retry button shows. Turn it on and tap retry: the chat appears.
 

@@ -51,7 +51,7 @@ AolaChatView(slug: "my-shop") { card in
 
 ## Signed-in customers
 
-Your server signs a token for the customer. The chat then knows who they are and never asks for a name, phone or email.
+Your server signs a token for the customer. The chat then knows who they are and never asks for the details your token carries.
 
 ```swift
 AolaChatView(slug: "my-shop", userToken: token)

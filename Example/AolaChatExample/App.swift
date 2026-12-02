@@ -10,7 +10,7 @@ struct ExampleApp: App {
 
 struct HomeView: View {
     @State private var showChat = false
-    // Your server's token for the signed-in customer; fetch a fresh one each time; nil for a guest.
+    // Your server's token for the signed-in customer; fetch a fresh one each time. nil signs no one in.
     @State private var userToken: String?
 
     var body: some View {
