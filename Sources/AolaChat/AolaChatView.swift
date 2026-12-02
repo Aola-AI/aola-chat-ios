@@ -43,7 +43,7 @@ public struct AolaChatView: UIViewControllerRepresentable {
     public func updateUIViewController(_ controller: AolaChatViewController, context: Context) {
         controller.onCardTap = onCardTap
         if controller.slug != slug || controller.ref != ref {
-            controller.reload(slug: slug, ref: ref)
+            controller.reload(slug: slug, ref: ref, userToken: nil)
         }
     }
 }

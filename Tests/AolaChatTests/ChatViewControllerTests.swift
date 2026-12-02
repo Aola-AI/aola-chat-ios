@@ -29,6 +29,7 @@ private final class FakeAction: WKNavigationAction {
 }
 
 private let chatURL = "https://chat.aola.ai/c/test-shop?app=1&ref=ios"
+private let tokenA = "aaaa.bbbb.cccc"
 
 private final class Clock { var now: TimeInterval = 1000 }
 
@@ -43,9 +44,9 @@ final class ChatViewControllerTests: XCTestCase {
     /// its load never reaches WebKit and stays pending; its navigation (`lastLoad`)
     /// is a real one from another web view, for the test to commit.
     /// `page` is the address the offline page shows, as after a server redirect.
-    private func make(slug: String = "test-shop", page: String = chatURL, inWindow: Bool = true,
-                      offline: Bool = true) async throws -> (AolaChatViewController, () -> [URL]) {
-        let vc = AolaChatViewController(slug: slug)
+    private func make(slug: String = "test-shop", userToken: String? = nil, page: String = chatURL,
+                      inWindow: Bool = true, offline: Bool = true) async throws -> (AolaChatViewController, () -> [URL]) {
+        let vc = AolaChatViewController(slug: slug, userToken: userToken)
         var opened: [URL] = []
         vc.openOutside = { opened.append($0) }
         vc.performLoad = { [unowned self, unowned vc] _ in
@@ -362,7 +363,7 @@ final class ChatViewControllerTests: XCTestCase {
         vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
         XCTAssertTrue(vc.isShowingRetry)
 
-        vc.reload(slug: "b-shop", ref: "help")
+        vc.reload(slug: "b-shop", ref: "help", userToken: nil)
         XCTAssertFalse(vc.isShowingRetry)
         XCTAssertEqual(requests.count, 1)
         let url = try XCTUnwrap(requests.last)
@@ -388,7 +389,7 @@ final class ChatViewControllerTests: XCTestCase {
     func testCommitWithoutANavigationDoesNotShowThePage() async throws {
         let (vc, _) = try await make()
         vc.performLoad = { _ in nil }
-        vc.reload(slug: "b-shop", ref: nil)
+        vc.reload(slug: "b-shop", ref: nil, userToken: nil)
         XCTAssertTrue(vc.webView.isHidden)
         vc.webView(vc.webView, didCommit: nil)
         XCTAssertTrue(vc.webView.isHidden, "a commit without a navigation showed the page")
@@ -398,7 +399,7 @@ final class ChatViewControllerTests: XCTestCase {
         let vc = AolaChatViewController(slug: "a-shop")
         var requests: [URL] = []
         vc.performLoad = { requests.append($0.url!); return nil } // no network
-        vc.reload(slug: "b-shop", ref: nil)
+        vc.reload(slug: "b-shop", ref: nil, userToken: nil)
         XCTAssertTrue(requests.isEmpty)
         vc.loadViewIfNeeded()
         XCTAssertEqual(requests.map(\.path), ["/c/b-shop"])
@@ -411,7 +412,7 @@ final class ChatViewControllerTests: XCTestCase {
         vc.performLoad = { _ in loads += 1; return nil }
         var calls = 0
         vc.onCardTap = { _ in calls += 1; return false }
-        vc.reload(slug: "Bad!", ref: nil)
+        vc.reload(slug: "Bad!", ref: nil, userToken: nil)
         XCTAssertEqual(loads, 0)
         XCTAssertTrue(vc.webView.isHidden)
         XCTAssertFalse(vc.isShowingRetry)
@@ -438,10 +439,93 @@ final class ChatViewControllerTests: XCTestCase {
         let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
         vc.webView.addSubview(field)
         XCTAssertTrue(field.becomeFirstResponder(), "test setup: the field takes focus")
-        vc.reload(slug: "Bad!", ref: nil)
+        vc.reload(slug: "Bad!", ref: nil, userToken: nil)
         XCTAssertFalse(field.isFirstResponder, "the keyboard stays up for the old page")
         XCTAssertTrue(vc.webView.isHidden)
         XCTAssertFalse(vc.webView.isLoading)
+    }
+
+    // MARK: Signed in
+
+    func testTokenGoesInTheFirstLoad() {
+        let vc = AolaChatViewController(slug: "test-shop", userToken: tokenA)
+        var requests: [URL] = []
+        vc.performLoad = { requests.append($0.url!); return nil }
+        vc.loadViewIfNeeded()
+        XCTAssertEqual(requests.map(\.fragment), ["id=aaaa.bbbb.cccc"])
+        XCTAssertEqual(vc.userToken, tokenA)
+    }
+
+    func testTokenChangeLoadsIntoAFreshHiddenWebView() async throws {
+        let (vc, _) = try await make()                       // guest page showing
+        let old = vc.webView
+        var requests: [URL] = []; var ours: WKNavigation?
+        vc.performLoad = { [self] in requests.append($0.url!); ours = foreignNavigation(); return ours }
+        vc.reload(slug: "test-shop", ref: nil, userToken: tokenA)
+        XCTAssertFalse(vc.webView === old); XCTAssertNil(old.superview); XCTAssertTrue(vc.webView.superview === vc.view)
+        XCTAssertEqual(requests.map(\.fragment), ["id=aaaa.bbbb.cccc"])
+        XCTAssertTrue(vc.webView.isHidden)
+        vc.webView(vc.webView, didCommit: try XCTUnwrap(ours))
+        XCTAssertFalse(vc.webView.isHidden)
+    }
+
+    func testFreshWebViewIsLockedDownAndBridged() async throws {
+        let (vc, _) = try await make()                       // make's performLoad loads offline HTML into vc.webView
+        vc.reload(slug: "test-shop", ref: nil, userToken: tokenA)
+        try await waitForPage(vc)
+        let wv = vc.webView
+        XCTAssertTrue(wv.configuration.websiteDataStore === WKWebsiteDataStore.default())
+        XCTAssertFalse(wv.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+        XCTAssertFalse(wv.allowsLinkPreview)
+        XCTAssertNil(wv.uiDelegate?.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
+            for: FakeAction(url: "https://evil.com", type: .other, target: nil), windowFeatures: WKWindowFeatures()))
+        let handler = await evaluate(wv, "typeof window.webkit.messageHandlers.aola")
+        XCTAssertEqual(handler, "object")
+    }
+
+    func testRetryOfASignedInChatUsesAFreshWebView() async throws {
+        let (vc, _) = try await make(userToken: tokenA)
+        let first = vc.webView
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        vc.retryTapped()
+        XCTAssertFalse(vc.webView === first)
+    }
+
+    func testGuestRetryKeepsItsWebView() async throws {          // 1.0.0 behaviour
+        let (vc, _) = try await make()
+        let first = vc.webView
+        vc.webView(vc.webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        vc.retryTapped()
+        XCTAssertTrue(vc.webView === first)
+    }
+
+    func testAReplacedWebViewCanDoNothing() async throws {
+        let (vc, opened) = try await make()
+        var calls = 0; vc.onCardTap = { _ in calls += 1; return true }
+        let old = vc.webView
+        vc.performLoad = { _ in nil }
+        vc.reload(slug: "test-shop", ref: nil, userToken: tokenA)
+        // The controller's own methods, as `decide` calls them (the delegate's handler is @Sendable and can't set a local).
+        var policy: WKNavigationActionPolicy?
+        vc.webView(old, decidePolicyFor: FakeAction(url: "https://chat.aola.ai/c/test-shop", type: .other, target: FakeFrame(isMain: true))) { policy = $0 }
+        XCTAssertEqual(policy, .cancel)
+        vc.webView(old, decidePolicyFor: FakeAction(url: "https://example.com/x", type: .linkActivated, target: FakeFrame(isMain: true))) { _ in }
+        old.navigationDelegate?.webViewWebContentProcessDidTerminate?(old)
+        let handler = await evaluate(old, "typeof (window.webkit && window.webkit.messageHandlers.aola)")
+        XCTAssertEqual(handler, "undefined")
+        XCTAssertTrue(opened().isEmpty); XCTAssertEqual(calls, 0); XCTAssertFalse(vc.isShowingRetry)
+    }
+
+    func testReplacedWebViewIsReleased() async throws {
+        let (vc, _) = try await make()
+        // Assigned, not initialized: Swift 6.2+ warns on a `weak var` never mutated, and CI's Xcode 16 has no `weak let`.
+        weak var old: WKWebView?
+        old = vc.webView
+        vc.performLoad = { _ in nil }
+        vc.reload(slug: "test-shop", ref: nil, userToken: tokenA)
+        let deadline = Date().addingTimeInterval(3)
+        while old != nil && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertNil(old)
     }
 
     func testInvalidInitialSlugShowsNoRetryEvenIfTheProcessEnds() async throws {
