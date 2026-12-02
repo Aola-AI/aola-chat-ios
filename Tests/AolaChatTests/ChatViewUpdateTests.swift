@@ -5,6 +5,7 @@ import SwiftUI
 private final class ChatModel: ObservableObject {
     @Published var slug = "a-shop"
     @Published var ref: String?
+    @Published var userToken: String?
     @Published var tick = 0
 }
 
@@ -14,7 +15,7 @@ private struct ChatPane: View {
     var body: some View {
         VStack {
             Text("\(model.tick)")
-            AolaChatView(slug: model.slug, ref: model.ref, onCardTap: nil, prepare: prepare)
+            AolaChatView(slug: model.slug, ref: model.ref, userToken: model.userToken, onCardTap: nil, prepare: prepare)
         }
     }
 }
@@ -77,5 +78,25 @@ final class ChatViewUpdateTests: XCTestCase {
         try await waitUntil { vc.webView.isHidden }
         XCTAssertTrue(vc.webView.isHidden, "the previous business's chat is still shown")
         XCTAssertEqual(requests.count, 1)
+    }
+
+    func testTokenChangeReloadsTheSameController() async throws {
+        let model = ChatModel(); try await show(model)
+        model.userToken = "aaaa.bbbb.cccc"
+        try await waitUntil { self.requests.count == 2 }
+        XCTAssertEqual(controllers.count, 1)
+        XCTAssertEqual(requests.last?.fragment, "id=aaaa.bbbb.cccc")
+        model.userToken = nil
+        try await waitUntil { self.requests.count == 3 }
+        XCTAssertNil(requests.last?.fragment)
+    }
+
+    func testSameTokenDoesNotReload() async throws {
+        let model = ChatModel(); try await show(model)
+        model.userToken = "aaaa.bbbb.cccc"
+        try await waitUntil { self.requests.count == 2 }
+        model.tick += 1
+        try await waitUntil(0.5) { false }
+        XCTAssertEqual(requests.count, 2)
     }
 }
