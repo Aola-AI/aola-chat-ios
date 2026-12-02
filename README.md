@@ -8,12 +8,12 @@ iOS 15 or later, Xcode 16 or later.
 
 ## Install
 
-In Xcode: **File → Add Package Dependencies…**, enter `https://github.com/Aola-AI/aola-chat-ios`, and choose **Up to Next Major Version** from `1.0.0`.
+In Xcode: **File → Add Package Dependencies…**, enter `https://github.com/Aola-AI/aola-chat-ios`, and choose **Up to Next Major Version** from `1.1.0`.
 
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/Aola-AI/aola-chat-ios", from: "1.0.0")
+.package(url: "https://github.com/Aola-AI/aola-chat-ios", from: "1.1.0")
 ```
 
 This is the only official source of the package.
@@ -49,9 +49,25 @@ AolaChatView(slug: "my-shop") { card in
 
 `card.itemId` is Aola's id for the item, handy in your logs.
 
+## Signed-in customers
+
+Your server signs a token for the customer. The chat then knows who they are and never asks for a name, phone or email.
+
+```swift
+AolaChatView(slug: "my-shop", userToken: token)
+```
+
+To sign out, stop passing the token, then:
+
+```swift
+await AolaChat.signOut()
+```
+
+Steps and details are in the [guide](docs/GUIDE.md#signed-in-customers).
+
 ## Privacy
 
-The package adds no tracking or analytics. What the visitor types goes to your business's chat, as on your website. See the guide for App Store privacy details.
+The package adds no tracking or analytics. What the visitor types goes to your business's chat, as on your website. A signed-in customer's name, email, phone and user id go there too. See the guide for App Store privacy details.
 
 ## Security
 

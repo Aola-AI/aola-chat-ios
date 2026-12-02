@@ -10,6 +10,8 @@ struct ExampleApp: App {
 
 struct HomeView: View {
     @State private var showChat = false
+    // Your server's token for the signed-in customer; fetch a fresh one each time; nil for a guest.
+    @State private var userToken: String?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -18,7 +20,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showChat) {
             // Replace "my-shop" with the last part of your chat's own page link.
-            AolaChatView(slug: "my-shop")
+            AolaChatView(slug: "my-shop", userToken: userToken)
         }
     }
 }

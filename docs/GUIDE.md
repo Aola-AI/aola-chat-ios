@@ -16,12 +16,12 @@ In Xcode: **File → Add Package Dependencies…**, enter
 https://github.com/Aola-AI/aola-chat-ios
 ```
 
-and choose **Up to Next Major Version** from `1.0.0`. This is the only official source of the package.
+and choose **Up to Next Major Version** from `1.1.0`. This is the only official source of the package.
 
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/Aola-AI/aola-chat-ios", from: "1.0.0")
+.package(url: "https://github.com/Aola-AI/aola-chat-ios", from: "1.1.0")
 ```
 
 ## Before you start
@@ -111,6 +111,83 @@ The chat page, opened with `app=1`, tells the package about a tap with a message
 
 The whole message is at most 4 KB as JSON. The package ignores any other message: a missing or extra key, another kind, a value of the wrong type. This contract is fixed for `app=1`.
 
+## Signed-in customers
+
+If your app has its own sign-in, the chat can open as that customer. The bot then knows their name, phone and email, and never asks for them.
+
+Upgrading from 1.0.0: if your code writes the module name before a type (`AolaChat.AolaChatView`), drop the `AolaChat.` prefix; `AolaChat` is now the sign-out type.
+
+1. In Aola: **Web chat → Install → Signed-in customers → Create secret** (org owners and admins). The secret stays on your server, never in the app.
+2. Your server signs a token for the customer. Node sample:
+
+```js
+import jwt from 'jsonwebtoken';
+
+const token = jwt.sign(
+  { sub, name, email, phone },
+  process.env.AOLA_SECRET,
+  { algorithm: 'HS256', expiresIn: '1h' }
+);
+```
+
+   The claims:
+
+   - `sub` is required, 1 to 128 characters. It is your id for the customer.
+   - `exp` is required, at most 24 hours ahead. Use 1 hour.
+   - `name` is at most 100 characters, `email` at most 254, `phone` at most 32. A claim that breaks its limit is dropped.
+   - The whole token is at most 4096 bytes.
+   - Only HS256 is accepted.
+   - The key is the whole secret string, as UTF-8 bytes.
+
+3. The app fetches a fresh token every time it opens the chat, because tokens are short-lived. Then it passes the token to the chat.
+
+SwiftUI:
+
+```swift
+struct HomeView: View {
+    @State private var userToken: String?
+    @State private var showChat = false
+
+    var body: some View {
+        Button("Chat with us") {
+            Task {
+                // Ask your server for a fresh token for the signed-in customer.
+                userToken = try? await api.fetchChatToken()
+                showChat = true
+            }
+        }
+        .sheet(isPresented: $showChat) {
+            AolaChatView(slug: "my-shop", userToken: userToken)
+        }
+    }
+}
+```
+
+UIKit:
+
+```swift
+let token = try await api.fetchChatToken()
+let chat = AolaChatViewController(slug: "my-shop", userToken: token)
+present(chat, animated: true)
+```
+
+4. When the customer signs out of your app, stop passing the token (`nil`), then call:
+
+```swift
+await AolaChat.signOut()
+```
+
+`signOut()` runs on the main actor. From sync code, use `Task { await AolaChat.signOut() }`. It drops any open chat's page, removes the website data of aola.ai sites (chat.aola.ai included, because WebKit groups the record by aola.ai) from the app's web storage, and reloads open chats as guests. The data of other websites in your app's web views is kept. No chat starts loading until the removal has finished.
+
+Details:
+
+- The token travels after `#` in the address (`#id=<token>`). The part after `#` is never sent to a server. The package never logs the token.
+- If `userToken` changes while the chat is on screen, the chat reloads.
+- A token that is not JWT-shaped (three base64url parts) or is over 4096 bytes is ignored. The chat opens as a guest, and the package logs one `os_log` line without the token.
+- If Aola refuses a token (expired, wrong secret, sign-in turned off), the chat stays as it was.
+- A signed-in session lasts 24 hours on Aola's side. Each open with a fresh token renews it.
+- Never put the token or user data in `ref`, and never log the token yourself.
+
 ## Options
 
 `ref` is a short label saying where in your app the chat was opened. It defaults to `ios`. Use 1 to 40 characters from `a-z`, `0-9`, `_` and `-`. It is sent in the page address and kept with the conversation, so never put personal data in it: no user ids, names, email addresses or phone numbers.
@@ -129,11 +206,12 @@ AolaChatView(slug: "my-shop", ref: "order-help")
 
 ## App Privacy details
 
-The package adds no tracking or analytics. The chat may ask the visitor for a name, a phone number or an email address, and sends what they type to your business's chat, as on your website. In your app's App Store privacy details, list these data types as linked to the user, not used for tracking, and collected for app functionality:
+The package adds no tracking or analytics. The chat may ask the visitor for a name, a phone number or an email address, and sends what they type to your business's chat, as on your website. When your app passes a `userToken`, the customer's name, email address, phone number and user id (`sub`) are sent to your business's chat too. In your app's App Store privacy details, list these data types as linked to the user, not used for tracking, and collected for app functionality:
 
 - Name
 - Email Address
 - Phone Number
+- User ID
 - Other User Content
 
 The package's privacy manifest (`PrivacyInfo.xcprivacy`) declares the same.
@@ -158,6 +236,8 @@ Web views behave differently on simulators and real phones, especially with link
 - [ ] Tap a `mailto:` or `tel:` link, if the bot shows one. Mail or Phone opens.
 - [ ] Close the chat screen and open it again. The conversation is still there.
 - [ ] On a phone with no mail app, tap a `mailto:` link. The app does not crash.
+- [ ] Open the chat signed in: the bot never asks for your name, phone or email.
+- [ ] Sign out, then open the chat: it is empty.
 - [ ] Turn the network off, open the chat: a retry button shows. Turn it on and tap retry: the chat appears.
 
 ## Live test (for contributors)

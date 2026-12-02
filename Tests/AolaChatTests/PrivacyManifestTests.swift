@@ -3,7 +3,8 @@ import XCTest
 
 /// The privacy manifest the package ships: no tracking, one required-reason API
 /// (system boot time, for the action gate's monotonic clock), and what the visitor
-/// may type (name, email, phone, other content) declared as linked, for app functionality.
+/// may type (name, email, phone, other content) and the user id (the `sub` of the app's
+/// `userToken`) declared as linked, for app functionality.
 final class PrivacyManifestTests: XCTestCase {
     func testManifestDeclaresWhatTheVisitorMayType() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
@@ -21,7 +22,8 @@ final class PrivacyManifestTests: XCTestCase {
         let types = try XCTUnwrap(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
         XCTAssertEqual(types.map { $0["NSPrivacyCollectedDataType"] as? String },
                        ["NSPrivacyCollectedDataTypeName", "NSPrivacyCollectedDataTypeEmailAddress",
-                        "NSPrivacyCollectedDataTypePhoneNumber", "NSPrivacyCollectedDataTypeOtherUserContent"])
+                        "NSPrivacyCollectedDataTypePhoneNumber", "NSPrivacyCollectedDataTypeUserID",
+                        "NSPrivacyCollectedDataTypeOtherUserContent"])
         for type in types {
             XCTAssertEqual(Set(type.keys), ["NSPrivacyCollectedDataType", "NSPrivacyCollectedDataTypeLinked",
                                             "NSPrivacyCollectedDataTypeTracking", "NSPrivacyCollectedDataTypePurposes"])
