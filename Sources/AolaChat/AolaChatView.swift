@@ -5,7 +5,6 @@ import SwiftUI
 /// If `slug`, `ref` or `userToken` changes while the view stays on screen, for example in a
 /// detail pane that shows another business, the view loads the new chat. Until
 /// it has loaded, the previous chat is hidden. A new slug that is invalid shows nothing.
-/// When `userToken` changes, for example after the customer signs in or out, the chat reloads.
 @available(iOSApplicationExtension, unavailable)
 public struct AolaChatView: UIViewControllerRepresentable {
     private let slug: String
@@ -21,8 +20,10 @@ public struct AolaChatView: UIViewControllerRepresentable {
     ///   - slug: Your business's chat name, for example `"my-shop"`.
     ///   - ref: An optional label saying where in your app the chat was opened.
     ///     Defaults to `"ios"`.
-    ///   - userToken: The signed-in customer's token from your server. Leave it `nil` for a guest.
-    ///     The chat reloads when it changes.
+    ///   - userToken: The signed-in customer's token from your server. The chat reloads when
+    ///     it changes. `nil`, or a token that is not JWT-shaped or is over 4096 bytes, signs no
+    ///     one in: the chat opens as this device already has it. To sign a customer out, stop
+    ///     passing the token and call `await AolaChat.signOut()`.
     ///   - onCardTap: Called on the main actor when the visitor taps an event or product card.
     ///     Return `true` if your app handled it; otherwise the card's page opens outside the chat.
     public init(slug: String, ref: String? = nil, userToken: String? = nil,

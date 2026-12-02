@@ -471,14 +471,25 @@ final class ChatViewControllerTests: XCTestCase {
 
     func testFreshWebViewIsLockedDownAndBridged() async throws {
         let (vc, _) = try await make()                       // make's performLoad loads offline HTML into vc.webView
+        let old = vc.webView
         vc.reload(slug: "test-shop", ref: nil, userToken: tokenA)
         try await waitForPage(vc)
         let wv = vc.webView
+        XCTAssertFalse(wv === old)
         XCTAssertTrue(wv.configuration.websiteDataStore === WKWebsiteDataStore.default())
         XCTAssertFalse(wv.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
         XCTAssertFalse(wv.allowsLinkPreview)
-        XCTAssertNil(wv.uiDelegate?.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
+        // The same delegates as the first web view: the navigation policy and the page's requests.
+        let ui = try XCTUnwrap(wv.uiDelegate, "the fresh web view has no uiDelegate")
+        let oldUI = try XCTUnwrap(old.uiDelegate)
+        XCTAssertTrue(ui === oldUI, "the fresh web view has another uiDelegate")
+        let navigation = try XCTUnwrap(wv.navigationDelegate, "the fresh web view has no navigationDelegate")
+        let oldNavigation = try XCTUnwrap(old.navigationDelegate)
+        XCTAssertTrue(navigation === oldNavigation, "the fresh web view has another navigationDelegate")
+        XCTAssertNil(ui.webView?(wv, createWebViewWith: WKWebViewConfiguration(),
             for: FakeAction(url: "https://evil.com", type: .other, target: nil), windowFeatures: WKWindowFeatures()))
+        // Its real commit went through the bridge.
+        XCTAssertFalse(wv.isHidden)
         let handler = await evaluate(wv, "typeof window.webkit.messageHandlers.aola")
         XCTAssertEqual(handler, "object")
     }
@@ -514,6 +525,60 @@ final class ChatViewControllerTests: XCTestCase {
         let handler = await evaluate(old, "typeof (window.webkit && window.webkit.messageHandlers.aola)")
         XCTAssertEqual(handler, "undefined")
         XCTAssertTrue(opened().isEmpty); XCTAssertEqual(calls, 0); XCTAssertFalse(vc.isShowingRetry)
+    }
+
+    /// Each load callback from a replaced web view is ignored on its own: a stale failure,
+    /// commit or finish never changes what the current chat shows.
+    func testAReplacedWebViewsLoadCallbacksAreIgnored() async throws {
+        let (vc, _) = try await make()
+        let old = vc.webView
+        var ours: WKNavigation?
+        vc.performLoad = { [self] _ in ours = foreignNavigation(); return ours }
+        vc.reload(slug: "test-shop", ref: nil, userToken: tokenA)
+        let navigation = try XCTUnwrap(ours)
+        XCTAssertFalse(vc.webView === old)
+        XCTAssertTrue(vc.webView.isHidden)
+        let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)
+        vc.webView(old, didFailProvisionalNavigation: nil, withError: offline)
+        XCTAssertFalse(vc.isShowingRetry, "the replaced web view's provisional failure showed a retry")
+        vc.webView(old, didFail: nil, withError: offline)
+        XCTAssertFalse(vc.isShowingRetry, "the replaced web view's failure showed a retry")
+        // Its commit, even with the new load's navigation, shows nothing, and the new
+        // load's own commit still shows the new page.
+        vc.webView(old, didCommit: navigation)
+        XCTAssertTrue(vc.webView.isHidden)
+        XCTAssertTrue(old.isHidden, "the replaced web view's commit showed it")
+        vc.webView(vc.webView, didCommit: navigation)
+        XCTAssertFalse(vc.webView.isHidden, "the replaced web view's commit took the new page's")
+        // The current chat fails and shows its retry: the replaced web view finishing does not hide it.
+        vc.webView(vc.webView, didFail: nil, withError: offline)
+        XCTAssertTrue(vc.isShowingRetry)
+        vc.webView(old, didFinish: nil)
+        XCTAssertTrue(vc.isShowingRetry, "the replaced web view's finish hid the current chat's retry")
+    }
+
+    /// A message already on its way from a replaced web view is ignored: only the page in
+    /// the current web view speaks for the chat.
+    func testAMessageFromAReplacedWebViewIsIgnored() async throws {
+        let (vc, opened) = try await make()
+        var calls = 0; vc.onCardTap = { _ in calls += 1; return false }
+        let old = vc.webView
+        vc.reload(slug: "test-shop", ref: nil, userToken: tokenA)
+        try await waitForPage(vc)                            // the new page is on screen
+        XCTAssertFalse(vc.webView === old)
+        XCTAssertFalse(vc.webView.isHidden)
+        let dropped = vc.droppedMessages
+        vc.receive(from: old, body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        vc.receive(from: nil, body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 0, "a message from the replaced web view reached the card handler")
+        XCTAssertTrue(opened().isEmpty, "a message from the replaced web view opened a link")
+        XCTAssertEqual(vc.droppedMessages.refused, dropped.refused)
+        XCTAssertEqual(vc.droppedMessages.unreadable, dropped.unreadable)
+        XCTAssertEqual(vc.droppedMessages.gated, dropped.gated)
+        // The same message from the current web view acts.
+        vc.receive(from: vc.webView, body: body, isMainFrame: true, originProtocol: "https", originHost: "chat.aola.ai")
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(opened(), [URL(string: "https://example.com/e/1")!])
     }
 
     func testReplacedWebViewIsReleased() async throws {

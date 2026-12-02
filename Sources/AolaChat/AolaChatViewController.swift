@@ -59,8 +59,10 @@ public final class AolaChatViewController: UIViewController {
     ///   - slug: Your business's chat name, for example `"my-shop"`.
     ///   - ref: An optional label saying where in your app the chat was opened
     ///     (letters, digits, `_` and `-`, up to 40 characters). Defaults to `"ios"`.
-    ///   - userToken: The signed-in customer's token from your server; `nil` for a guest.
-    ///     A token that is not JWT-shaped or is over 4096 bytes is ignored.
+    ///   - userToken: The signed-in customer's token from your server. A token that is not
+    ///     JWT-shaped or is over 4096 bytes is ignored. `nil`, or an ignored token, signs no
+    ///     one in: the chat opens as this device already has it. To sign a customer out, stop
+    ///     passing the token and call `await AolaChat.signOut()`.
     public init(slug: String, ref: String? = nil, userToken: String? = nil) {
         self.slug = slug
         self.ref = ref
@@ -319,6 +321,14 @@ public final class AolaChatViewController: UIViewController {
 
     // MARK: Bridge
 
+    /// A message from a page. Only the chat's current web view speaks for it: not one it
+    /// replaced, nor a message without one.
+    internal func receive(from webView: WKWebView?, body: Any, isMainFrame: Bool,
+                          originProtocol: String, originHost: String) {
+        guard let webView, webView === self.webView else { return }
+        handle(body: body, isMainFrame: isMainFrame, originProtocol: originProtocol, originHost: originHost)
+    }
+
     internal func handle(body: Any, isMainFrame: Bool, originProtocol: String, originHost: String) {
         guard BridgeGate.accepts(isMainFrame: isMainFrame, originProtocol: originProtocol,
                                  originHost: originHost, currentURL: webView.url) else {
@@ -384,12 +394,12 @@ private final class BridgeReceiver: NSObject, WKNavigationDelegate, WKScriptMess
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        // Only the chat's current web view speaks for it: not one it replaced, nor a message without one.
-        guard let owner = owner, message.webView === owner.webView else { return }
+        guard let owner = owner else { return }
         let frame = message.frameInfo
         let origin = frame.securityOrigin
-        owner.handle(body: message.body, isMainFrame: frame.isMainFrame,
-                     originProtocol: origin.protocol, originHost: origin.host)
+        // The controller checks that the message comes from its current web view.
+        owner.receive(from: message.webView, body: message.body, isMainFrame: frame.isMainFrame,
+                      originProtocol: origin.protocol, originHost: origin.host)
     }
 }
 
