@@ -157,6 +157,8 @@ public final class AolaChatViewController: UIViewController {
     // MARK: Loading
 
     private func load() {
+        // A sign-out is removing the chat's data: nothing starts until its endSignOut().
+        guard AolaChat.signOutsInFlight == 0 else { return }
         needsLoadWhenShown = false
         // An invalid slug loads nothing.
         guard let url = chatURL else { return }
@@ -224,7 +226,8 @@ public final class AolaChatViewController: UIViewController {
         replaceWebView()
     }
 
-    /// Loads the chat as a guest: now if it is in a window, otherwise when it is shown again.
+    /// Loads the chat once the sign-out is over (a chat that was open, as a guest): now if
+    /// it is in a window, otherwise when it is shown again.
     internal func endSignOut() {
         guard isViewLoaded else { return }
         if view.window != nil { load() } else { needsLoadWhenShown = true }

@@ -18,13 +18,19 @@ public enum AolaChat {
     /// chats load again as guests.
     @MainActor public static func signOut() async {
         // No page of the signed-in customer is alive while the data goes, so no script can
-        // save it again. Only the chats open now load again; one opened meanwhile loads
-        // what the app gave it.
-        let open = controllers.allObjects
-        for controller in open { controller.beginSignOut() }
+        // save it again.
+        signOutsInFlight += 1
+        for controller in controllers.allObjects { controller.beginSignOut() }
         await removeChatData()
-        for controller in open { controller.endSignOut() }
+        signOutsInFlight -= 1
+        // Chats load again only after the last removal, chats opened meanwhile included.
+        guard signOutsInFlight == 0 else { return }
+        for controller in controllers.allObjects { controller.endSignOut() }
     }
+
+    /// Sign-outs still removing data. While one is, no chat loads: a page that boots now
+    /// could read the signed-in record before it goes and save it again after.
+    @MainActor internal private(set) static var signOutsInFlight = 0
 
     /// Replaced in tests. Default: removes every data type of the default store's records
     /// that `isChatRecord` matches.

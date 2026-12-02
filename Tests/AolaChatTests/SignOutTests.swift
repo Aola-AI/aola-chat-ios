@@ -44,6 +44,51 @@ final class SignOutTests: XCTestCase {
         XCTAssertEqual(requests.count, 2); XCTAssertNil(requests.last?.fragment)
     }
 
+    /// A page that booted during the removal could read the signed-in record before it goes.
+    func testAChatOpenedDuringTheRemovalLoadsOnlyAfterIt() async throws {
+        let realRemoval = AolaChat.removeChatData
+        addTeardownBlock { AolaChat.removeChatData = realRemoval }
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        addTeardownBlock { window.isHidden = true }
+        var requests: [URL] = []
+        var during: Int?
+        AolaChat.removeChatData = {
+            let vc = AolaChatViewController(slug: "test-shop")
+            vc.performLoad = { requests.append($0.url!); return nil }
+            window.rootViewController = vc; window.makeKeyAndVisible()
+            vc.loadViewIfNeeded()
+            vc.retryTapped()
+            during = requests.count
+        }
+        await AolaChat.signOut()
+        XCTAssertEqual(during, 0, "nothing loads while the data goes")
+        XCTAssertEqual(requests.count, 1); XCTAssertNil(requests.last?.fragment)
+    }
+
+    func testOverlappingSignOutsReloadOnceAfterTheLastRemoval() async throws {
+        let realRemoval = AolaChat.removeChatData
+        addTeardownBlock { AolaChat.removeChatData = realRemoval }
+        let vc = AolaChatViewController(slug: "test-shop", userToken: "aaaa.bbbb.cccc")
+        var requests: [URL] = []
+        vc.performLoad = { requests.append($0.url!); return nil }
+        let window = UIWindow(frame: UIScreen.main.bounds); window.rootViewController = vc; window.makeKeyAndVisible()
+        addTeardownBlock { window.isHidden = true }
+        vc.loadViewIfNeeded()
+        var removals = 0
+        var loadsWhenTheSecondEnded: Int?
+        AolaChat.removeChatData = {
+            removals += 1
+            guard removals == 1 else { return }
+            // A second sign-out starts and ends while this removal is still going.
+            await AolaChat.signOut()
+            loadsWhenTheSecondEnded = requests.count
+        }
+        await AolaChat.signOut()
+        XCTAssertEqual(removals, 2)
+        XCTAssertEqual(loadsWhenTheSecondEnded, 1, "no reload while the first removal is still going")
+        XCTAssertEqual(requests.count, 2); XCTAssertNil(requests.last?.fragment)
+    }
+
     /// Real WebKit and the real default store, no network.
     func testSignOutRemovesChatDataAndKeepsOtherSites() async throws {
         let chat = URL(string: "https://chat.aola.ai/c/test-shop")!, other = URL(string: "https://example.com/")!
